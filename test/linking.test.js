@@ -48,6 +48,19 @@ test("constructs the requested radar URL", () => {
   assert.equal(url, "https://47.79.37.237/radar/?tab=FF&mode=FF&q=Q&combo=FF.Q.aster.binance");
 });
 
+test("SS shortcut uses two distinct spot legs in card order and ignores the account badge", () => {
+  for (const [buy, sell] of [["gate", "bitget"], ["bitget", "gate"]]) {
+    const spot = card("EVAA", ["green", "green", "blue"], [buy, sell, "全"]);
+    const details = readCard(spot);
+    assert.equal(makeRadarUrl(details, "https://radar.example.com"),
+      `https://radar.example.com/radar/?tab=SS&mode=SS&q=EVAA&combo=SS.EVAA.${buy}.${sell}`);
+    assert.equal(readBorrowCard(spot), null);
+    assert.equal(require("../linking.js").readLimitCard(spot), null);
+  }
+  assert.equal(readCard(card("EVAA", ["green", "green"], ["gate", "gc-gate"])), null);
+  assert.throws(() => makeRadarUrl({mode: "SS", symbol: "EVAA", exchanges: ["gate", "gc-gate"]}));
+});
+
 test("uses a configured Radar site while keeping the /radar/ path", () => {
   const url = makeRadarUrl(readCard(card("Q", ["gold", "green"])), "https://radar.example.com/other/path");
   assert.equal(url, "https://radar.example.com/radar/?tab=FS&mode=FS&q=Q&combo=FS.Q.aster.binance");

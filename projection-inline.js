@@ -90,7 +90,8 @@
       return `${d.exchanges[i].toUpperCase()} ${d.symbol} · ${r.hours}h\n情景估算 ${estimate(r)}${r.samplingError > 0 ? `\n历史采样保守范围 ${percent(r.lower)}～${percent(r.upper)}（并非已测得误差，不含未来行情变化）` : ""}\n官方当前 ${percent(r.officialRate)}\n完整分钟末次溢价 ${percent(r.currentPremium)}\n预计周期均值 ${percent(r.average)}\n结算 ${new Date(r.end).toLocaleString("zh-CN", { hour12: false })}\n历史 ${r.observedMinutes}/${r.totalMinutes} 分钟${Number.isFinite(r.dataAsOf) ? `\n数据截止 ${new Date(r.dataAsOf).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}${Number.isFinite(r.futureWeightRatio) ? `\n剩余外推权重 ${(r.futureWeightRatio * 100).toFixed(1)}%` : ""}\n${r.method}\n${r.assumption}\n查询 ${new Date(r.checkedAt).toLocaleTimeString("zh-CN", { hour12: false })}`;
     }
     function render(card) {
-      const d = linking.readCard(card);
+      const details = linking.readCard(card);
+      const d = details?.mode.includes("F") ? details : null;
       if (!d) forget(card);
       const state = d && remember(card, d);
       const row = [...card.querySelectorAll("p")].find(isIndexRow);
