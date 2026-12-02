@@ -47,10 +47,9 @@
     const { nameElement, symbol, tags } = elements;
 
     const mode = legType(tags[0].classList) + legType(tags[1].classList);
-    if (!(["FF", "FS", "SF"].includes(mode))) return null;
-
     const exchanges = Array.from(tags, tag => normalizeExchange(tag.textContent));
     if (exchanges.some(value => value === null)) return null;
+    if (mode === "SS" && exchanges[0] === exchanges[1]) return null;
     return { nameElement, symbol, mode, exchanges };
   }
 
@@ -76,11 +75,12 @@
   }
 
   function makeRadarUrl({ symbol, mode, exchanges }, radarOrigin = DEFAULT_RADAR_ORIGIN) {
-    if (!(["FF", "FS", "SF"].includes(mode)) || !symbol || exchanges?.length !== 2) {
+    if (!(["FF", "FS", "SF", "SS"].includes(mode)) || !symbol || exchanges?.length !== 2) {
       throw new Error("Invalid card details");
     }
     const venues = exchanges.map(normalizeExchange);
     if (venues.some(value => value === null)) throw new Error("Unsupported Radar exchange");
+    if (mode === "SS" && venues[0] === venues[1]) throw new Error("SS requires two different exchanges");
     const base = new URL(radarOrigin);
     if (!["http:", "https:"].includes(base.protocol) || !base.hostname) {
       throw new Error("Invalid Radar site address");

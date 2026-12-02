@@ -1,6 +1,7 @@
 // Public market data only. Resumable raw-response cache; no trading/account APIs.
 // node scripts/collect-funding-backtest.cjs OUTPUT_DIRECTORY [exchange,...]
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const { historicalBybitTerms } = require('./bybit-rollout.cjs');
 const { gatePremiumRows } = require('../projection.js');
 const out = path.resolve(process.argv[2]);
 fs.mkdirSync(path.join(out, 'raw'), { recursive: true });
@@ -41,6 +42,8 @@ async function collect(exchange) {
       for (let k = 0; k < history.length - 1; k++) {
         const start = history[k + 1].t, end = history[k].t, hours = (end - start) / 3600000;
         if (![1, 2, 4, 8].includes(hours)) { failures.push({ coin, start, end, reason: 'unsupported/changed interval' }); continue; }
+        const terms = exchange === 'bybit' ? historicalBybitTerms(coin, start, end) : { interest: .0001, divisor: 8 / hours };
+        if (!terms) { failures.push({ coin, start, end, reason: 'unverified transition cycle' }); continue; }
         let rows = [], sources = [source];
         async function request(u) { sources.push(u); return get(u); }
         if (['binance', 'aster'].includes(exchange)) rows = await request(url(base, '/fapi/v1/premiumIndexKlines', { symbol, interval: '1m', startTime: start, endTime: end - 1, limit: 1000 }));
@@ -65,7 +68,7 @@ async function collect(exchange) {
         const offset = ['bybit', 'gate'].includes(exchange) ? 1 : 0;
         rows = [...new Map(rows.map(r => [r.t, r])).values()].filter(r => Math.floor((r.t - start) / 60000) >= offset && Math.floor((r.t - start) / 60000) < hours * 60 + offset).sort((a, b) => a.t - b.t);
         // Historical caps are not available: do not silently substitute today's caps.
-        const config = { start, end, hours, samples: ['binance', 'aster', 'bitget'].includes(exchange) ? 12 : 1, sampleOffset: offset, equal: ['binance', 'aster'].includes(exchange) && hours === 1, interest: exchange === 'bybit' ? .0003 * hours / 24 : .0001, divisor: exchange === 'bybit' ? 1 : 8 / hours, floor: -1, cap: 1 };
+        const config = { start, end, hours, samples: ['binance', 'aster', 'bitget'].includes(exchange) ? 12 : 1, sampleOffset: offset, equal: ['binance', 'aster'].includes(exchange) && hours === 1, ...terms, floor: -1, cap: 1 };
         periods.push({ exchange, coin, actual: history[k].actual, config, rows, sources, capPolicy: 'historical unknown; uncapped comparison', collection: 'expanded' });
       }
       console.log(exchange, coin, periods.filter(p => p.coin === coin).length, 'periods');

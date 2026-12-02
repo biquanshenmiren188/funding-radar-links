@@ -42,12 +42,12 @@
       "required": "Complete installed-browser QA for the overall extension release. RWA, pre-market, delisting and inverse contracts remain outside this crypto USDT adapter."
     },
     "bybit": {
-      "sources": ["https://www.bybit.com/en/help-center/article/Introduction-to-Funding-Rate", "https://bybit-exchange.github.io/docs/v5/market/premium-index-kline"],
+      "sources": ["https://www.bybit.com/en/help-center/article/Introduction-to-Funding-Rate", "https://bybit-exchange.github.io/docs/v5/market/premium-index-kline", "https://announcements.bybit.com/en/article/update-to-funding-rate-calculation-formula-for-perpetual-contracts--art9f3b40f8766e/"],
       "sampling": "Minute samples weighted 1..h*60. Historical non-plateau tests require kline closes stamped (start,end], not [start,end). This boundary is an empirical adapter finding, not an explicit statement in the API documentation.",
-      "formula": "clamp(P+clamp(I-P,-0.0005,0.0005),floor,cap)",
-      "interest": "I=0.0003*h/24; documented examples USDCUSDT and ETHBTCUSDT have I=0. Exceptions and non-crypto products require separate verification.",
+      "formula": "clamp((P+clamp(I-P,-0.0005,0.0005))*h/8,floor,cap) after the 2026 rollout",
+      "interest": "I is per eight hours, default 0.0001; documented USDCUSDT and ETHBTCUSDT exceptions use zero.",
       "status": "sampled_history_verified_not_release_approval",
-      "evidence": "18 periods checked across PUFFER, RSR, XCN, PROMPT, BLUR and BSP, 1h/4h/8h. 16 uncapped periods agree within 1e-8 decimal funding rate; 2 capped PUFFER periods excluded from precision evidence because historical cap snapshots are unavailable. Six non-plateau periods retained as regression fixtures.",
+      "evidence": "December 2 replay: 27 post-rollout settlements across six markets and three intervals. See audit/bybit-20261202.md. Before the rollout: 18 periods checked across PUFFER, RSR, XCN, PROMPT, BLUR and BSP, 1h/4h/8h. 16 uncapped periods agree within 1e-8 decimal funding rate; 2 capped PUFFER periods excluded from precision evidence because historical cap snapshots are unavailable. Six non-plateau periods retained as regression fixtures.",
       "required": "Finish instrument exception coverage and installed-browser QA before release."
     },
     "okx": {

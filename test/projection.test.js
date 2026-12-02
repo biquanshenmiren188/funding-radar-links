@@ -4,8 +4,8 @@ const { project, reconstruct, fee, gatePremiumRows, createClient, UNVERIFIED } =
 const start = 1792051200000;
 function config(hours = 4, exchange = 'binance') {
   return { start, end: start + hours * 3600000, hours, samples: exchange === 'bybit' ? 1 : 12,
-    equal: hours === 1 && exchange === 'binance', interest: exchange === 'bybit' ? .0003 * hours / 24 : .0001,
-    divisor: exchange === 'bybit' ? 1 : 8 / hours, floor: -.02, cap: .02, officialRate: .0001 };
+    equal: hours === 1 && exchange === 'binance', interest: .0001,
+    divisor: 8 / hours, floor: -.02, cap: .02, officialRate: .0001 };
 }
 function rows(n, premium = -.01, samples = 12) { return Array.from({ length: n }, (_, i) => ({ t: start + i * 60000, p: premium, close: premium, count: samples })); }
 test('constant premium: interval divisor and venue differences match official examples', () => {
@@ -14,7 +14,7 @@ test('constant premium: interval divisor and venue differences match official ex
     assert.ok(Math.abs(r.predicted - (-.01 + .0005) * h / 8) < 1e-12);
   }
   assert.equal(fee(.001, config(1)), .0000625); // OKX example: 0.1% -> 0.00625%.
-  assert.equal(fee(.001, config(1, 'bybit')), .0005);
+  assert.equal(fee(.001, config(1, 'bybit')), .0000625);
   assert.ok(Math.abs(fee(0, config(4, 'bybit')) - .00005) < 1e-12);
 });
 test('one-hour equal weights and four-hour increasing weights use elapsed history', () => {
@@ -40,13 +40,13 @@ test('settlement rollover, stale rows and invalid parameters cannot produce a nu
   assert.throws(() => project({ ...config(), cap: NaN }, rows(20), start + 20 * 60000), /参数/);
 });
 function clientHarness({ failOnce = false, missing = false } = {}) {
-  let now = start + 30 * 60000, calls = [], attempt = 0;
+  let now = start + 30 * 60000, calls = [], attempt = 0, effectiveHours = 4;
   const fetcher = async (url, options) => {
     calls.push({ url, options });
     if (failOnce && attempt++ === 0) return { ok: false, status: 429, headers: { get: () => '1' } };
     let data;
-    if (url.includes('tickers?')) data = { retCode: 0, time: now, result: { list: [{ symbol: 'BLURUSDT', nextFundingTime: config().end, fundingRate: '-.001' }] } };
-    else if (url.includes('instruments-info?')) data = { retCode: 0, result: { list: [{ symbol: 'BLURUSDT', baseCoin: 'BLUR', quoteCoin: 'USDT', contractType: 'LinearPerpetual', status: 'Trading', fundingInterval: 240, upperFundingRate: '.02', lowerFundingRate: '-.02' }] } };
+    if (url.includes('tickers?')) data = { retCode: 0, time: now, result: { list: [{ symbol: 'BLURUSDT', nextFundingTime: config(effectiveHours).end, fundingIntervalHour: String(effectiveHours), fundingRate: '-.001' }] } };
+    else if (url.includes('instruments-info?')) data = { retCode: 0, result: { list: [{ symbol: 'BLURUSDT', baseCoin: 'BLUR', quoteCoin: 'USDT', contractType: 'LinearPerpetual', status: 'Trading', fundingInterval: 480, upperFundingRate: '.02', lowerFundingRate: '-.02' }] } };
     else {
       const list = rows(Math.floor((now - start) / 60000)).map(r => [r.t + 60000, '-.01', '-.01', '-.01', '-.01']);
       if (missing) list.splice(3, 1);
@@ -55,12 +55,20 @@ function clientHarness({ failOnce = false, missing = false } = {}) {
     return { ok: true, json: async () => data };
   };
   const query = createClient(fetcher, () => now, async () => {}, {fallbackAfterMs:30});
-  return { query, calls, advance(ms) { now += ms; } };
+  return { query, calls, advance(ms) { now += ms; }, changeInterval(hours) { effectiveHours = hours; } };
 }
+test('a Bybit interval change inside one minute uses the effective ticker cycle', async () => {
+  const h = clientHarness();
+  const before = await h.query('bybit', 'BLUR');
+  h.changeInterval(1); h.advance(15000);
+  const after = await h.query('bybit', 'BLUR');
+  assert.equal(before.hours, 4); assert.equal(after.hours, 1); assert.equal(after.end, config(1).end);
+  assert.ok(Math.abs(after.predicted - before.predicted / 4) < 1e-12);
+});
 test('shared queries coalesce and cached histories fetch only an overlap after refresh', async () => {
   const h = clientHarness();
   const [a, b] = await Promise.all([h.query('bybit', 'BLUR'), h.query('bybit', 'BLUR')]);
-  assert.equal(a.ok, true); assert.equal(a, b); assert.equal(h.calls.length, 4);
+  assert.equal(a.ok, true); assert.equal(a.hours, 4); assert.equal(a.officialRate, -.001); assert.equal(a, b); assert.equal(h.calls.length, 4);
   await h.query('bybit', 'BLUR'); assert.equal(h.calls.length, 4);
   h.advance(60000); assert.equal((await h.query('bybit', 'BLUR')).ok, true);
   const candle = h.calls.filter(x => x.url.includes('kline')).at(-1);
