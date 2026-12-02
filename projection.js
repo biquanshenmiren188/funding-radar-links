@@ -89,6 +89,10 @@
     const { low, high, weight } = weightedHistory({ ...config, bounded: true }, rows, config.hours * 60, config.end);
     return [fee(low / weight, config), fee(high / weight, config)];
   }
+  // Bybit quotes base interest per eight hours, including on short-interval markets.
+  function bybitBaseInterest(coin) {
+    return ["USDC", "ETHBTC"].includes(coin) ? 0 : 0.0001;
+  }
   function fee(premium, config) {
     const { interest, divisor, floor, cap } = config;
     return clamp((premium + clamp(interest - premium, -0.0005, 0.0005)) / divisor, floor, cap);
@@ -330,9 +334,11 @@
         if (info.baseCoin !== coin || info.quoteCoin !== "USDT" || info.contractType !== "LinearPerpetual" || info.status !== "Trading" || info.isPreListing) throw new Error("该合约不是已核实的普通永续");
         const ticker = await json(url(base, "/v5/market/tickers", { category: "linear", symbol }));
         const p = one(ticker.result?.list, "symbol", symbol);
-        hours = number(info.fundingInterval) / 60; end = number(p.nextFundingTime);
+        hours = p.fundingIntervalHour === undefined || p.fundingIntervalHour === ""
+          ? number(info.fundingInterval) / 60 : number(p.fundingIntervalHour);
+        end = number(p.nextFundingTime);
         floor = number(info.lowerFundingRate); cap = number(info.upperFundingRate);
-        interest = ["USDC", "ETHBTC"].includes(coin) ? 0 : 0.0003 * hours / 24;
+        interest = bybitBaseInterest(coin);
         officialRate = number(p.fundingRate); serverTime = number(ticker.time);
       } else if (exchange === "bitget") {
         const base = "https://api.bitget.com";
@@ -370,7 +376,7 @@
       const samples = ["binance", "aster", "bitget"].includes(exchange) ? 12 : 1;
       return { exchange, hours, end, start: end - hours * 3600000, floor, cap, interest, officialRate,
         forecastMethod: FORECAST_METHODS[exchange],
-        divisor: exchange === "bybit" ? 1 : 8 / hours, samples,
+        divisor: 8 / hours, samples,
         // Bybit's 1m close stamped at start + 1m is the first settlement sample.
         // Confirmed against 1h, 4h, 8h completed periods; OKX uses [start, end).
         sampleOffset: ["bybit", "gate"].includes(exchange) ? 1 : 0,
@@ -471,7 +477,7 @@
       const key = exchange + ":" + coin, hasHistory = exchange !== "hyperliquid";
       const allowanceMs = exchange === "okx" ? okxFallbackAfterMs : fallbackAfterMs;
       const old = cache.get(key);
-      if (old?.ok && old.kind !== "current-only" && exchange !== "hyperliquid" && old.end > clock() &&
+      if (old?.ok && old.kind !== "current-only" && exchange !== "bybit" && exchange !== "hyperliquid" && old.end > clock() &&
           Math.floor(old.checkedAt / MINUTE) === Math.floor(clock() / MINUTE)) return old;
       if (old && clock() - old.checkedAt < (old.ok ? 9000 : 5000) && (!old.end || clock() < old.end) &&
           (old.kind !== "current-only" || clock() < old.validUntil)) return old;
@@ -635,6 +641,6 @@
     }
     return query;
   }
-  root.FundingRadarProjection = { project, projectCurrentPremium, reconstruct, reconstructRange, fee, recentPremium, gatePremiumRows, createClient, EXCHANGES, FORECAST_METHODS, UNVERIFIED, MAX_SAMPLING_ERROR };
+  root.FundingRadarProjection = { project, projectCurrentPremium, reconstruct, reconstructRange, fee, bybitBaseInterest, recentPremium, gatePremiumRows, createClient, EXCHANGES, FORECAST_METHODS, UNVERIFIED, MAX_SAMPLING_ERROR };
   if (typeof module !== "undefined") module.exports = root.FundingRadarProjection;
 })(globalThis);

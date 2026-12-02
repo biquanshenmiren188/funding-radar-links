@@ -72,13 +72,17 @@ test('every historical venue waits exactly 30 seconds, uses its own premium and 
     assert.equal(r.ok, true, r.error); assert.equal(r.kind, 'current-only');
     const current = exchange === 'gate' ? -.004 * 95 / 100 : -.004;
     assert.equal(r.currentPremium, current); assert.equal(r.sourceTime, sourceTime); assert.equal(r.premiumAt, sourceTime);
-    assert.equal(r.predicted, fee(current, { interest: exchange === 'bybit' ? .00005 : .0001, divisor: exchange === 'bybit' ? 1 : 2, floor: -.02, cap: .02 }));
+    assert.equal(r.predicted, fee(current, { interest: .0001, divisor: 2, floor: -.02, cap: .02 }));
     assert.equal(h.signals.at(-1).aborted, true);
     await h.advance(10000); h.premium(0);
     const refreshed = await h.query(); assert.equal(refreshed.kind, 'current-only'); assert.equal(refreshed.currentPremium, 0);
     await h.advance(20000); h.mode('complete');
     const recovered = await h.query(); assert.equal(recovered.ok, true, recovered.error); assert.equal(recovered.kind, undefined);
     assert.equal(recovered.forecastMethod, exchange === 'bybit' ? 'mean5' : 'mean10');
+    if (exchange === 'bybit') {
+      assert.equal(recovered.officialRate, -.0007);
+      assert.ok(Math.abs(recovered.predicted - (-.00075)) < 1e-12);
+    }
     assert.ok(h.progress.some(p => p.stage === 'current-only'));
   });
 });

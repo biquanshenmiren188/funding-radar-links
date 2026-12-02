@@ -43,6 +43,12 @@ test("reads each leg in its displayed order", () => {
   }
 });
 
+test("1.12.1 account tags between and after the two spot legs do not change SS direction", () => {
+  const details = readCard(card("EVAA", ["green", "blue", "green", "blue"], ["gate", "全", "bitget", "全"]));
+  assert.equal(details.mode, "SS");
+  assert.deepEqual(details.exchanges, ["gate", "bitget"]);
+});
+
 test("constructs the requested radar URL", () => {
   const url = makeRadarUrl(readCard(card("Q", ["gold", "gold"])));
   assert.equal(url, "https://47.79.37.237/radar/?tab=FF&mode=FF&q=Q&combo=FF.Q.aster.binance");
