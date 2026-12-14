@@ -12,6 +12,20 @@ function getHlPairs(tabId, origin) {
   }
   return hlPairReads.get(key);
 }
+// Only a requested EWY calculation or limit check uses the existing card
+// resolver. Never send the dashboard configuration to an exchange.
+function ewyContract(symbol, title, pairs) {
+  if (/^(xyz|io):EWY$/i.test(symbol)) return symbol.split(":")[0].toLowerCase() + ":EWY";
+  if (!Array.isArray(pairs)) return null;
+  const matches = pairs.filter(p => {
+    if (typeof p?.name !== "string") return false;
+    const parts = p.name.toUpperCase().split("-").map(s => s.trim().replace(/USDT$/, ""));
+    return parts.join("-") === title || (parts.length === 2 && parts.every(s => s === title));
+  });
+  if (!matches.length && title === "EWY") return "xyz:EWY";
+  const name = resolveHlMarket(title, matches);
+  return name === "EWY" ? "xyz:EWY" : ["xyz:EWY", "io:EWY"].includes(name) ? name : null;
+}
 const SCRIPT_ID = "funding-radar-links";
 const riskReads = new Map();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -76,8 +90,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       throw new Error("查询来源未授权");
     }
     if (message.type === "lighter-limit-query") return queryProjection.lighterLimit(message.symbol);
-    const pairs = await getHlPairs(sender.tab.id, siteOrigin);
-    const market = Array.isArray(pairs) && resolveHlMarket(message.symbol, pairs);
+    const pairs = /^(xyz|io):EWY$/i.test(message.symbol) ? [] : await getHlPairs(sender.tab.id, siteOrigin);
+    const resolved = Array.isArray(pairs) && resolveHlMarket(message.symbol, pairs);
+    const market = /^(?:(xyz|io):)?EWY$/i.test(message.symbol)
+      ? ewyContract(message.symbol, message.symbol.toUpperCase(), pairs)
+      : resolved === "EWY" ? "xyz:EWY" : resolved;
     if (!market) return { state: "unknown", reason: "未能从看板配置唯一确认 HL 合约与市场", checkedAt: Date.now() };
     const [dex, coin] = market.includes(":") ? market.split(":") : ["", market];
     const result = await queryLimit(coin, dex);
@@ -111,7 +128,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     projectionRequests.get(key)?.controller.abort();
     projectionRequests.set(key, entry);
     try {
-      return await queryProjection(message.exchange, message.symbol, {
+      let symbol = message.symbol;
+      if (message.exchange === "hyperliquid" && typeof symbol === "string" && /^EWY$/i.test(symbol)) {
+        const title = message.cardTitle ?? symbol;
+        if (typeof title !== "string" || !/^(?:EWY|EWY-[a-z0-9_]{1,60}|[a-z0-9_]{1,60}-EWY)$/i.test(title)) {
+          return { ok: false, error: "HL 卡片名称无法确认" };
+        }
+        const pairs = await getHlPairs(sender.tab.id, siteOrigin);
+        entry.controller.signal.throwIfAborted();
+        symbol = ewyContract(symbol, title.toUpperCase(), pairs);
+        if (!symbol) return { ok: false, error: "无法唯一确认 HL 的 EWY 市场，请核对卡片配置" };
+      }
+      return await queryProjection(message.exchange, symbol, {
         signal: entry.controller.signal,
         onProgress: progress => {
           if (!entry.controller.signal.aborted) chrome.tabs.sendMessage(sender.tab.id,

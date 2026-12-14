@@ -1,5 +1,11 @@
 # Funding Radar Links
 
+## 1.8.22 HL 的 EWY 市场
+
+- EWY 默认选 `xyz:EWY`。卡片明确指定 `io:EWY` 时保留 io，另一腿的币名仍为 EWY。裸名「探」先按默认市场打开，可在雷达的「修改组合」切换。成功执行「查」或「算」并识别出 io 后，「探」在本页两分钟内沿用该结果。
+- 对裸名 EWY 启动「算」时复用「查」已有的合约身份读取，仅在已配置的看板核对市场。配置无法读取或同名卡片指向多个市场时不猜测费率。不会把看板配置发给交易所。其他币种的 HL 计算方式不变。
+- 两份 EWY 都通过公开 `metaAndAssetCtxs` 指定市场和完整合约名，只使用对应的每小时 `funding`。原生合约继续取 `predictedFundings`。[HL 协议规则](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding)核对于 2026-12-14，每小时上限 0.5%。行情与规则冲突时显示未确认，真实结算以平台记录为准。
+
 ## 1.8.21 Lighter 的探、查、算
 
 - **探** 支持 Lighter 和 GC-Lighter，按卡片方向打开雷达。紫色双币卡分别传递左右标的。现货仅参与跳转，RH Lighter 是不同市场。

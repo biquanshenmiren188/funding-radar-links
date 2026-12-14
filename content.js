@@ -67,6 +67,7 @@
     if (stopped || limitFlights.get(key) !== token || !limitEnabled(key)) return;
     limitFlights.delete(key);
     results.set(key, result);
+    if (isHL) linking.rememberEwy?.(symbol, result.market, result.checkedAt);
     // A response arriving after the tab hides must not consume a release notification.
     if (isHL && (!document.hidden || result.state !== "open")) {
       const shouldAlert = released(key, result);
@@ -138,7 +139,7 @@
   let storageListener;
 
   const risk = globalThis.FundingRadarInlineRisk.create({ linking });
-  const projection = globalThis.FundingRadarProjectionInline?.create({ linking, limits });
+  const projection = globalThis.FundingRadarProjectionInline?.create({ linking, limits, marketChanged: queue });
   function updateBorrow(card) { risk.render(card); }
 
   function updateCard(card) {
@@ -165,7 +166,16 @@
         link.target = "_blank";
         link.rel = "noopener noreferrer";
       }
-      link.title = `在资金费雷达查看 ${details.symbol}（${details.mode} · ${details.exchanges.join(" / ")}）`;
+      const hl = linking.ewyLeg?.(details);
+      link.title = `在资金费雷达查看 ${details.symbol}（${details.mode} · ${details.exchanges.join(" / ")}${hl ? " · " + hl.market : ""}）`;
+      if (hl && !link.ewyRefresh) {
+        link.ewyRefresh = () => {
+          const current = linking.readCard(card);
+          if (current && linking.ewyLeg?.(current)) link.href = linking.makeRadarUrl(current, radarOrigin);
+        };
+        link.addEventListener("focus", link.ewyRefresh);
+        link.addEventListener("pointerenter", link.ewyRefresh);
+      }
       link.setAttribute("aria-label", `探：${link.title}`);
       if (link.href !== href) link.href = href;
       if (link.previousElementSibling !== details.nameElement || link.parentElement !== details.nameElement.parentElement) {

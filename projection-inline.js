@@ -52,7 +52,7 @@
       clear() { overrides.clear(); due.clear(); revisions.clear(); }
     };
   }
-  function create({ linking, limits, send = m => chrome.runtime.sendMessage(m), now = Date.now }) {
+  function create({ linking, limits, marketChanged, send = m => chrome.runtime.sendMessage(m), now = Date.now }) {
     const results = new Map(), pending = new Map();
     const views = new Map(), markets = new Map();
     const polling = createPolling(now);
@@ -78,7 +78,10 @@
     const messages = root.chrome?.runtime?.onMessage;
     function cards() { return [...document.querySelectorAll(".ant-card")]; }
     function symbol(d, i) { return d.symbols?.[i] || d.symbol; }
-    function key(d, i) { return d.exchanges[i] + ":" + symbol(d, i).toUpperCase(); }
+    function asksEwy(d, i) { return d.exchanges[i] === "hyperliquid" && /^EWY$/i.test(symbol(d, i)); }
+    function key(d, i) {
+      return d.exchanges[i] + ":" + symbol(d, i).toUpperCase() + (asksEwy(d, i) ? ":" + d.symbol.toUpperCase() : "");
+    }
     function fresh(r) { return r?.ok && now() - r.checkedAt < 120000 && now() < r.end &&
       (r.kind !== "current-only" || (Number.isFinite(r.validUntil) && now() < r.validUntil)); }
     function text(node, value) { if (node.textContent !== value) node.textContent = value; }
@@ -111,7 +114,7 @@
       if (!r?.ok) return r?.error || "点击计算下一次结算费率";
       if (!fresh(r)) return "估算已过期，点击重新计算";
       if (r.exchange === "lighter") return describeLighter(r);
-      if (r.kind === "official") return `${d.exchanges[i].toUpperCase()} ${symbol(d, i)} · ${r.hours}h\n官方预估 ${percent(r.predicted)}\n结算 ${new Date(r.end).toLocaleString("zh-CN", { hour12: false })}\n${r.method}\n${r.assumption}`;
+      if (r.kind === "official") return `${d.exchanges[i].toUpperCase()} ${r.symbol || symbol(d, i)} · ${r.hours}h\n官方预估 ${percent(r.predicted)}\n结算 ${new Date(r.end).toLocaleString("zh-CN", { hour12: false })}\n${r.method}\n${r.assumption}`;
       if (r.kind === "current-only") return `${d.exchanges[i].toUpperCase()} ${symbol(d, i)} · ${r.hours}h\n当前指数估算 ${percent(r.predicted)}\n历史数据等待超过 30 秒，仅按当前溢价指数估算\n当前溢价指数 ${percent(r.currentPremium)}\n指数时间 ${new Date(r.premiumAt).toLocaleTimeString("zh-CN", { hour12: false })}\n结算 ${new Date(r.end).toLocaleString("zh-CN", { hour12: false })}\n假设整期溢价均为当前水平，未计入真实历史累计。历史恢复后自动切回正常预测。`;
       return `${d.exchanges[i].toUpperCase()} ${symbol(d, i)} · ${r.hours}h\n情景估算 ${estimate(r)}${r.samplingError > 0 ? `\n历史采样保守范围 ${percent(r.lower)}～${percent(r.upper)}（并非已测得误差，不含未来行情变化）` : ""}\n官方当前 ${percent(r.officialRate)}\n完整分钟末次溢价 ${percent(r.currentPremium)}\n预计周期均值 ${percent(r.average)}\n结算 ${new Date(r.end).toLocaleString("zh-CN", { hour12: false })}\n历史 ${r.observedMinutes}/${r.totalMinutes} 分钟${Number.isFinite(r.dataAsOf) ? `\n数据截止 ${new Date(r.dataAsOf).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}${Number.isFinite(r.futureWeightRatio) ? `\n剩余外推权重 ${(r.futureWeightRatio * 100).toFixed(1)}%` : ""}\n${r.method}\n${r.assumption}\n查询 ${new Date(r.checkedAt).toLocaleTimeString("zh-CN", { hour12: false })}`;
     }
@@ -264,12 +267,17 @@
       const revision = polling.revision(k);
       polling.requested(k);
       const entry = { id: session + "-" + ++sequence };
-      const task = Promise.resolve().then(() => pending.get(k) === entry ? send({ type: "funding-projection", requestId: entry.id, exchange: d.exchanges[i], symbol: symbol(d, i) }) : null);
+      const task = Promise.resolve().then(() => pending.get(k) === entry ? send({ type: "funding-projection", requestId: entry.id, exchange: d.exchanges[i], symbol: symbol(d, i),
+          ...(asksEwy(d, i) && { cardTitle: d.symbol }) }) : null);
       pending.set(k, entry); renderMarket(k);
       try {
         const result = await task;
         if (!stopped && pending.get(k) === entry && revision === polling.revision(k)) {
           results.set(k, result);
+          if (asksEwy(d, i)) {
+            linking.rememberEwy?.(d.symbol, result?.ok ? result.symbol : null, result?.checkedAt);
+            for (const card of markets.get(k) || []) marketChanged?.(card);
+          }
           if (d.exchanges[i] === "lighter" && result?.waitingForSample) polling.awaitingSample(k);
           else if (!result?.ok) polling.failed(k);
           else if (d.exchanges[i] === "lighter") polling.settleBy(k, result.end);

@@ -46,6 +46,29 @@
     return { nameElement, symbol, tags, exchangeRow, symbols };
   }
 
+  // Use the same full title as the configured-market lookup. A successful
+  // manual 查 or 算 can identify an io card even when its label omits the DEX.
+  const ewyMarkets = new Map();
+  function rememberEwy(title, market, checkedAt) {
+    if (!title || !/^(?:EWY|EWY-[a-z0-9_]{1,60}|[a-z0-9_]{1,60}-EWY)$/i.test(title)) return;
+    const key = title.toUpperCase();
+    if (market !== "xyz:EWY" && market !== "io:EWY") { ewyMarkets.delete(key); return; }
+    const old = ewyMarkets.get(key);
+    if (Number.isFinite(checkedAt) && (!old || checkedAt >= old.checkedAt)) ewyMarkets.set(key, { market, checkedAt });
+    if (ewyMarkets.size > 100) ewyMarkets.delete(ewyMarkets.keys().next().value);
+  }
+  function ewyLeg(d) {
+    if (!d?.exchanges || d.exchanges.filter(e => e === "hyperliquid").length !== 1) return null;
+    const i = d.exchanges.indexOf("hyperliquid");
+    if (d.mode[i] !== "F") return null;
+    const name = d.symbols?.[i] || d.symbol;
+    if (!/^(?:(?:io|xyz):)?EWY$/i.test(name)) return null;
+    const saved = ewyMarkets.get(d.symbol.toUpperCase());
+    const recent = saved && Date.now() >= saved.checkedAt && Date.now() - saved.checkedAt < 120000;
+    const market = name.includes(":") ? name.split(":")[0].toLowerCase() + ":EWY" : recent ? saved.market : "xyz:EWY";
+    return { index: i, market };
+  }
+
   function readCard(card, { forProjection = false } = {}) {
     const elements = cardElements(card);
     if (!elements) return null;
@@ -57,6 +80,12 @@
     if (!partial && exchanges.includes(null)) return null;
     if (mode === "SS" && exchanges[0] === exchanges[1]) return null;
     const details = { nameElement, symbol, mode, exchanges, ...(elements.symbols && { symbols: elements.symbols }) };
+    if (/^(?:io|xyz):EWY$/i.test(symbol)) {
+      const hl = ewyLeg(details);
+      if (!hl) return null;
+      details.symbols = ["EWY","EWY"];
+      details.symbols[hl.index] = hl.market;
+    }
     if (partial) {
       // An unknown opposite venue prevents a Radar link but cannot prevent
       // a verified Lighter leg from displaying its own hourly estimate.
@@ -89,7 +118,11 @@
       const venue = normalizeExchange(tag.textContent);
       // The HL resolver needs the full title to match the configured DEX.
       if (venue === "hyperliquid") legs.push({ tag, venue: "hl", symbol });
-      if (venue === "lighter") legs.push({ tag, venue, symbol: symbols?.[i] || symbol });
+      if (venue === "lighter") {
+        const peer = tags[1-i];
+        const qualified = /^(?:io|xyz):EWY$/i.test(symbol) && normalizeExchange(peer.textContent) === "hyperliquid" && legType(peer.classList) === "F";
+        legs.push({ tag, venue, symbol: qualified ? "EWY" : symbols?.[i] || symbol });
+      }
     });
     return legs.length ? { nameElement, symbol, legs } : null;
   }
@@ -111,9 +144,14 @@
     // Radar indexes Lighter by the uppercase base, including mixed-case
     // spot assets (weETH/USDC, rhQQQ/USDC). Keep the card's original text.
     const baseSymbol = venues.includes("lighter") && !symbols ? symbol.toUpperCase() : symbol;
-    url.searchParams.set("q", baseSymbol);
-    if (symbols && (!Array.isArray(symbols) || symbols.length !== 2 ||
-        !symbols.every(s => typeof s === "string" && /^[a-z0-9_]{1,60}$/i.test(s)))) {
+    const hl = ewyLeg({ symbol, symbols, mode, exchanges: venues });
+    if (symbols && (!Array.isArray(symbols) || symbols.length !== 2)) throw new Error("Invalid leg symbols");
+    if (hl && (hl.market === "io:EWY" || symbols)) {
+      symbols = [...(symbols || ["EWY","EWY"])];
+      symbols[hl.index] = hl.market;
+    }
+    url.searchParams.set("q", hl?.market === "io:EWY" ? hl.market : baseSymbol);
+    if (symbols && !symbols.every((s,i) => typeof s === "string" && (/^[a-z0-9_]{1,60}$/i.test(s) || (hl?.index === i && s === hl.market)))) {
       throw new Error("Invalid leg symbols");
     }
     url.searchParams.set("combo", symbols
@@ -122,6 +160,6 @@
     return url.href;
   }
 
-  root.FundingRadarLinking = { normalizeSymbol, normalizeExchange, readCard, makeRadarUrl, readLimitCard, readBorrowCard, DEFAULT_RADAR_ORIGIN };
+  root.FundingRadarLinking = { normalizeSymbol, normalizeExchange, readCard, makeRadarUrl, ewyLeg, rememberEwy, readLimitCard, readBorrowCard, DEFAULT_RADAR_ORIGIN };
   if (typeof module !== "undefined") module.exports = root.FundingRadarLinking;
 })(globalThis);
