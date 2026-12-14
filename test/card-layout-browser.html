@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>交易所与开平仓价差排版验收</title>
+<link rel="stylesheet" href="../content.css">
+<style>
+  * { box-sizing: border-box; }
+  body { font: 13px/1.57 system-ui, sans-serif; color: #465970; background: #f7f8fa; }
+  .ant-card { position: relative; margin: 12px 0; width: 314px; border: 1px solid #eee; border-radius: 8px; background: white; }
+  .ant-card-head { display: flex; align-items: center; height: 39px; padding: 0 8px; border-bottom: 1px solid #eee; }
+  .pair-name-link { font-size: 14px; font-weight: 600; color: #1f2937; }
+  .ant-card-body { padding: 12px; }
+  .ant-tag { display: inline-block; padding: 0 7px; white-space: nowrap; font-size: 12px; line-height: 20px; border: 1px solid #ffd78d; border-radius: 4px; background: #fffbe6; color: #ad6300; }
+  p { margin: 0 0 1em; }
+</style>
+<p id="report">正在检查排版…</p>
+<article class="ant-card">
+  <div class="ant-card-head"><div><span class="pair-name-link">EWY</span></div></div>
+  <div class="ant-card-body"><div>
+    <p style="position: absolute; top: 40px; right: 8px; color: #ff4d4f"><span style="cursor: pointer">-1.20%</span> / <span style="cursor: pointer">-1.16%</span></p>
+    <p style="margin: 4px 0">交易所: <span class="ant-tag ant-tag-gold" style="margin-inline-end: 4px">gc-binance</span><span class="ant-tag ant-tag-gold">gc-lighter</span></p>
+    <p style="margin: 4px 0">仓位价值(U): 0 / 0</p>
+    <p style="margin: 4px 0">溢价指数: <span>-0.0123 | --</span></p>
+  </div></div>
+</article>
+<script>
+  const card = document.querySelector(".ant-card");
+  const report = document.getElementById("report");
+  const spread = card.querySelector(".ant-card-body p");
+  const original = [...spread.children];
+  let clicks = 0;
+  for (const span of original) span.onclick = () => clicks++;
+  const rect = el => el.getBoundingClientRect();
+  const overlaps = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  window.chrome = {
+    storage: { local: { get: async () => ({siteOrigin:location.origin}) }, onChanged: {addListener(){}, removeListener(){}} },
+    runtime: { sendMessage: async () => ({ state:"open", reason:"验收模拟", checkedAt:Date.now() }) }
+  };
+  async function verify() {
+    await document.fonts.ready;
+    await frame();
+    await frame();
+    const button = card.querySelector(".funding-radar-limit-button");
+    if (!button) throw Error("未生成查询按钮");
+    const row = spread.nextElementSibling;
+    for (const width of [314, 460, 280, 380, 320, 520, 314]) {
+      card.style.width = width + "px";
+      await frame();
+      const a = rect(spread), b = rect(row);
+      if (overlaps(a,b) || overlaps(a,rect(button)) || a.right > rect(card).right || a.bottom > rect(row.nextElementSibling).top + 1) throw Error("重叠或越界 " + width);
+      if (width >= 460 && Math.abs(a.top - b.top) > 4) throw Error("宽卡未同排");
+      if (width <= 314 && a.top < b.bottom) throw Error("窄卡未换行");
+      for (const el of [button, ...original]) {
+        const r = rect(el);
+        if (!el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))) throw Error("点击区域被遮挡");
+      }
+    }
+    original.forEach(el => el.click());
+    button.click();
+    await frame();
+    await frame();
+    if (clicks !== 2 || button.textContent !== "可") throw Error("查询或点击未生效");
+    button.click();
+    report.textContent = "通过 · 窄卡换行，宽卡同排，两个价差和查询按钮均可点击";
+  }
+  addEventListener("load", () => verify().catch(error => { report.textContent = "失败 · " + error.message; throw error; }));
+</script>
+<script src="../linking.js"></script><script src="../limits.js"></script><script src="../alerts.js"></script>
+<script src="../risk-inline.js"></script><script src="../projection-inline.js"></script><script src="../content.js"></script>
+</html>

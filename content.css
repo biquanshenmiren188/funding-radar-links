@@ -36,6 +36,36 @@
   opacity: .9;
 }
 .funding-radar-link:hover { opacity: 1; text-decoration: underline !important; }
+/* The dashboard places the two clickable spreads absolutely, immediately
+   before the exchange row. Let their natural widths choose the line, without
+   moving React nodes, copying prices or measuring on each quote tick. */
+:is(.ant-card-body, .ant-card-body > div):has(> p:first-child[style*="absolute"] > span:first-child + span:last-child):has(> p:first-child + p > .funding-radar-limit-button) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+
+  & > p:nth-child(2) {
+    order: -2;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+  & > p:nth-child(2) > .funding-radar-limit-button { margin-inline-start: 2px !important; }
+  & > p:first-child {
+    order: -1;
+    position: static !important;
+    align-self: center;
+    margin: 4px 0 4px auto !important;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  & > :nth-child(n+3) {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  /* Sibling paragraph margins no longer collapse inside a flex container. */
+  & > p:nth-child(n+3)[style*="margin: 4px 0"] { margin-top: 0 !important; }
+}
 .funding-radar-limit-button { background: transparent; cursor: pointer; font-family: inherit; }
 .funding-radar-limit-button { margin-right: 5px; min-width: 23px; justify-content: center; }
 .funding-radar-limit-button[data-state="open"] { color: #096c38 !important; background: #e7f6eb; }
@@ -89,8 +119,9 @@
 .funding-radar-risk-detail { margin: 6px 0; padding: 8px; border: 1px solid #d7bb83; border-radius: 4px; background: #fff8e9; color: #66461d; font: 12px/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
 
 .funding-radar-index-source { display: none !important; }
+.funding-radar-projection-fallback { margin-right: 5px; }
 .ant-card-body:has(.funding-radar-projection) { container-type: inline-size; }
-p:has(> .funding-radar-projection) {
+p:has(> .funding-radar-projection:not(.funding-radar-projection-fallback)) {
   white-space: nowrap; font-size: 14px; overflow-x: auto; max-width: 100%;
 }
 .funding-radar-projection { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; vertical-align: middle; }
@@ -114,7 +145,7 @@ p:has(> .funding-radar-projection) {
   .funding-radar-projection-button[aria-busy="true"] { animation: none; border-style: dashed; }
 }
 @container (max-width: 360px) {
-  p:has(> .funding-radar-projection) { font-size: 12px; }
+  p:has(> .funding-radar-projection:not(.funding-radar-projection-fallback)) { font-size: 12px; }
   .funding-radar-projection-index { font-size: 12px; }
   .funding-radar-projection-result { font-size: 12px; padding-inline: 2px; }
   .funding-radar-projection-button { padding-inline: 2px; }

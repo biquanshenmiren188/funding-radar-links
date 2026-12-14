@@ -1,17 +1,24 @@
 (function (root) {
   "use strict";
   const MINUTE = 60000;
+  // Protocol funding rule checked 2026-12-14. The API already returns the
+  // hourly fraction. Never cap or rescale a rate to make it pass validation.
+  const HL_HOURLY_CAP = 0.005;
+  function ewyName(coin) {
+    const match = /^(?:(xyz|io):)?EWY$/i.exec(coin);
+    return match ? (match[1] || "xyz").toLowerCase() + ":EWY" : null;
+  }
   // OKX publishes one sample per minute with a seconds component in ts.
   // Lookup uses the same minute buckets as weightedHistory; retain raw timestamps
   // for freshness, pagination and conflicting-sample validation.
   const minuteBucket = t => Math.floor(t / MINUTE) * MINUTE;
-  const EXCHANGES = ["binance", "aster", "bybit", "bitget", "gate", "okx", "hyperliquid"];
+  const EXCHANGES = ["binance", "aster", "bybit", "bitget", "gate", "okx", "hyperliquid", "lighter"];
   // User's constant recent-premium scenario. 5/10-minute window selected on
   // development data only; all six adopted at the user's explicit request,
   // including Bitget/Gate where independent error did not consistently improve.
   // Never changes a venue's accrued-history weights or funding formula.
   const FORECAST_METHODS = Object.freeze({ binance: "mean10", aster: "mean10", gate: "mean10",
-    bybit: "mean5", bitget: "mean10", okx: "mean10", hyperliquid: "official" });
+    bybit: "mean5", bitget: "mean10", okx: "mean10", hyperliquid: "official", lighter: "official" });
   const UNVERIFIED = Object.freeze({});
   // 0.005 percentage points, exclusively the historical sampling uncertainty.
   // Future market movement is not bounded by this threshold.
@@ -195,9 +202,14 @@
       method: config.verifyGate ? "Gate 分钟溢价按标记价/指数价换算 · 时间递增加权 · 已核对官方当前费率" : samples === 12 ? "分钟 OHLC 近似 5 秒采样；用每分钟高低值计算采样误差区间" : "官方分钟溢价采样",
       assumption: `以${anchorLabel}外推剩余时间；分钟内保持同一数据快照，未来行情变化仍可造成较大偏差，非最终结算费率` };
   }
-  function createClient(fetcher = fetch, clock = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), { queryTimeoutMs = 20000, fallbackAfterMs = 30000, okxFallbackAfterMs = fallbackAfterMs, currentPremiumTimeoutMs = 5000 } = {}) {
+  function createClient(fetcher = fetch, clock = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), { queryTimeoutMs = 20000, fallbackAfterMs = 30000, okxFallbackAfterMs = fallbackAfterMs, currentPremiumTimeoutMs = 5000, socketFactory } = {}) {
     const flights = new Map(), cache = new Map(), history = new Map(), requests = new Map();
     const lanes = new Map(), currentOnly = new Map();
+    let lighter;
+    function lighterClient() {
+      const api = root.FundingRadarLighter || (typeof module !== "undefined" && require("./lighter.js"));
+      return lighter ??= api.createClient(fetcher, clock, socketFactory);
+    }
     function publish(entry, progress) {
       entry.progress = progress;
       for (const listener of entry.listeners || []) { try { listener(progress); } catch (_) {} }
@@ -290,6 +302,24 @@
     async function hyperliquid(coin, signal, progress) {
       const json = (url, body) => requestJson(url, body, signal, progress);
       const endpoint = "https://api.hyperliquid.xyz/info";
+      const market = ewyName(coin);
+      if (market) {
+        // The native predictedFundings list omits builder markets.
+        const started = clock(), dex = market.split(":")[0];
+        const snapshot = await json(endpoint, { type: "metaAndAssetCtxs", dex });
+        const book = snapshot?.[0]?.universe, rows = snapshot?.[1];
+        const asset = one(book, "name", market);
+        if (asset.isDelisted || !Array.isArray(rows) || rows.length !== book.length) throw new Error("HL 市场停用或上下文不匹配");
+        const funding = rows[book.indexOf(asset)]?.funding;
+        if (typeof funding !== "number" && !(typeof funding === "string" && funding.trim())) throw new Error("HL 官方小时费率缺失");
+        const predicted = number(funding), now = clock();
+        const end = (Math.floor(started / 3600000) + 1) * 3600000;
+        if (now < started || now >= end || Math.abs(predicted) > HL_HOURLY_CAP) throw new Error("HL 跨结算时间或官方费率超出当前规则，请重查");
+        return { ok: true, exchange: "hyperliquid", symbol: market, predicted, officialRate: predicted, kind: "official",
+          hours: 1, end, checkedAt: now, floor: -HL_HOURLY_CAP, cap: HL_HOURLY_CAP,
+          method: `HL ${market} · 官方合约行情 funding · 每小时费率`,
+          assumption: "当前费率随采样变化，实际收付以整点结算为准" };
+      }
       const contexts = await json(endpoint, { type: "metaAndAssetCtxs" });
       const instrument = one(contexts[0]?.universe, "name", coin);
       if (instrument.isDelisted || coin.includes(":")) throw new Error("HL 合约不在原生永续范围");
@@ -307,9 +337,9 @@
         if (Math.floor(latest / 3600000) * 3600000 !== end) throw new Error("HL 最新结算边界尚未核实");
         end += 3600000;
       }
-      if (end <= now || end - now > 3600000 || Math.abs(predicted) > .04) throw new Error("HL 官方预测已过期或参数异常");
+      if (end <= now || end - now > 3600000 || Math.abs(predicted) > HL_HOURLY_CAP) throw new Error("HL 官方预测已过期或参数异常");
       return { ok: true, exchange: "hyperliquid", symbol: coin, predicted, officialRate: predicted,
-        kind: "official", hours: 1, end, checkedAt: now, floor: -.04, cap: .04,
+        kind: "official", hours: 1, end, checkedAt: now, floor: -HL_HOURLY_CAP, cap: HL_HOURLY_CAP,
         method: "HL 官方 predictedFundings · HlPerp · 已为每小时费率，不再除以 8",
         assumption: "官方当前预测，会随后续溢价变化；非最终结算费率" };
     }
@@ -472,12 +502,13 @@
     }
     async function query(exchange, coin, { signal: consumerSignal = new AbortController().signal, onProgress } = {}) {
       consumerSignal.throwIfAborted();
-      if (!EXCHANGES.includes(exchange) || typeof coin !== "string" || !/^[\p{L}\p{N}_-]{1,60}$/u.test(coin)) return { ok: false, error: "币种或交易所未识别" };
-      coin = coin.toUpperCase();
-      const key = exchange + ":" + coin, hasHistory = exchange !== "hyperliquid";
+      const ewy = exchange === "hyperliquid" && typeof coin === "string" && ewyName(coin);
+      if (!EXCHANGES.includes(exchange) || typeof coin !== "string" || (!ewy && !/^[\p{L}\p{N}_-]{1,60}$/u.test(coin))) return { ok: false, error: "币种或交易所未识别" };
+      coin = ewy || coin.toUpperCase();
+      const key = exchange + ":" + coin, hasHistory = !["hyperliquid", "lighter"].includes(exchange);
       const allowanceMs = exchange === "okx" ? okxFallbackAfterMs : fallbackAfterMs;
       const old = cache.get(key);
-      if (old?.ok && old.kind !== "current-only" && exchange !== "bybit" && exchange !== "hyperliquid" && old.end > clock() &&
+      if (old?.ok && old.kind !== "current-only" && exchange !== "bybit" && hasHistory && old.end > clock() &&
           Math.floor(old.checkedAt / MINUTE) === Math.floor(clock() / MINUTE)) return old;
       if (old && clock() - old.checkedAt < (old.ok ? 9000 : 5000) && (!old.end || clock() < old.end) &&
           (old.kind !== "current-only" || clock() < old.validUntil)) return old;
@@ -508,6 +539,7 @@
         const decorate = result => ({ ok: true, exchange, symbol: coin, ...result,
           diagnostics: { elapsedMs: clock() - began, requests: [...timings] } });
         try {
+          if (exchange === "lighter") return decorate(await lighterClient().project(coin, signal, progress));
           if (exchange === "hyperliquid") return { ...await hyperliquid(coin, signal, progress), diagnostics: { elapsedMs: clock() - began, requests: timings } };
           config = await metadata(exchange, coin, signal, progress);
           if (hasHistory) {
@@ -639,6 +671,7 @@
       }, () => { entry.settled = true; if (flights.get(key) === entry) flights.delete(key); });
       return consume(entry, consumerSignal, onProgress);
     }
+    query.lighterLimit = symbol => lighterClient().limit(symbol);
     return query;
   }
   root.FundingRadarProjection = { project, projectCurrentPremium, reconstruct, reconstructRange, fee, bybitBaseInterest, recentPremium, gatePremiumRows, createClient, EXCHANGES, FORECAST_METHODS, UNVERIFIED, MAX_SAMPLING_ERROR };
