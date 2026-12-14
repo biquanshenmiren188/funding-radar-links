@@ -63,5 +63,5 @@ test('production client fetches prior-cycle window and computes exact lookback a
   assert.ok(urls.some(u=>new URL(u).searchParams.has('startTime')&&+new URL(u).searchParams.get('startTime')<=start-8*M));
 });
 test('accepted scenario policy preserves Hyperliquid official prediction without inventing minute history',()=>{
-  assert.deepEqual(FORECAST_METHODS,{binance:'mean10',aster:'mean10',gate:'mean10',bybit:'mean5',bitget:'mean10',okx:'mean10',hyperliquid:'official'});
+  assert.deepEqual(FORECAST_METHODS,{binance:'mean10',aster:'mean10',gate:'mean10',bybit:'mean5',bitget:'mean10',okx:'mean10',hyperliquid:'official',lighter:'official'});
 });

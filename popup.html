@@ -25,11 +25,11 @@
         <select id="funding-scope"><option value="manual" selected>点击卡片「算」启动</option><option value="selected">指定币种自动启动</option><option value="all">全部卡片自动启动</option></select>
         <div id="funding-coins-group"><label for="funding-coins">自动计算币种</label><textarea id="funding-coins" rows="2" maxlength="6000" placeholder="BLUR, BTC, ETH"></textarea></div>
         <small>点击「算」立即计算并定时刷新，变成红色「停」，再次点击停止。仅合约显示；同交易所、同币种共用开停状态与结果。后台标签页暂停，返回后补查到期项目。</small>
-        <small>小框数值按百分比显示三位小数，省略 %。悬停查看采样区间与口径；HL 使用官方预估。均非最终结算值。</small>
+        <small>小框数值按百分比显示三位小数，省略 %。悬停查看计算口径。HL 和 Lighter 显示下一次整点的官方预估。Lighter 还显示上期费率与多空收付方向。</small>
       </fieldset>
       <fieldset>
-        <legend>Hyperliquid 限额查询</legend>
-        <label class="toggle"><input id="hl-auto" type="checkbox"> 开启自动查询</label>
+        <legend>合约限仓查询 · 查</legend>
+        <label class="toggle"><input id="hl-auto" type="checkbox"> 开启 HL 自动查询</label>
         <label for="hl-interval">查询间隔</label>
         <select id="hl-interval"><option value="30">30 秒</option><option value="60" selected>1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select>
         <label for="hl-scope">查询范围</label>
@@ -39,10 +39,11 @@
           <textarea id="hl-coins" rows="2" maxlength="6000" placeholder="W, BTC, ETH"></textarea>
         </div>
         <small>仅查询当前卡片中的 HL 永续币种。同币种去重；后台标签页暂停。点击 HL 标签后的「查」可单独开启，点击「可／限」停止；手动停止优先于自动范围。</small>
-        <small>「可」表示未触及 HL 公共持仓上限，「限」表示受限。结果 30 秒后自动隐藏。</small>
+        <small>Lighter 需在合约标签旁点击「查」启动，沿用查询间隔。仅查公开持仓上限、只减仓及冻结状态。</small>
+        <small>「可」表示未发现上述公共限制，「限」表示受限。结果 30 秒后隐藏。个人账户能否开仓以交易所为准。</small>
       </fieldset>
       <fieldset>
-        <legend>限制解除提醒</legend>
+        <legend>HL 限制解除提醒</legend>
         <label class="toggle"><input id="hl-release-alert" type="checkbox" checked> 开启提醒（声音 + 抖动）</label>
         <label for="hl-release-coins">提醒币种</label>
         <textarea id="hl-release-coins" rows="2" maxlength="6000" placeholder="例如 W, BTC"></textarea>

@@ -91,7 +91,7 @@ test("ignores non-exchange badges after the two market tags", () => {
 });
 
 test("maps every supported GC venue and HL alias without reversing legs", () => {
-  const aliases = {"gc-binance":"binance", "gc-bybit":"bybit", "gc-gate":"gate", "gc-okx":"okx", "gc-hl":"hyperliquid", " GC-ASTER ":"aster", hl:"hyperliquid"};
+  const aliases = {"gc-binance":"binance", "gc-bybit":"bybit", "gc-gate":"gate", "gc-okx":"okx", "gc-hl":"hyperliquid", " GC-ASTER ":"aster", " GC-LIGHTER ":"lighter", "Lighter":"lighter", hl:"hyperliquid"};
   for (const [left, expectedLeft] of Object.entries(aliases)) for (const [right, expectedRight] of Object.entries(aliases)) {
     for (const [colors, mode] of [[["gold","gold"],"FF"], [["green","gold"],"SF"], [["gold","green"],"FS"]]) {
       const details = readCard(card("MUBARAK", colors, [left,right]));
@@ -104,7 +104,7 @@ test("maps every supported GC venue and HL alias without reversing legs", () => 
 });
 
 test("rejects unverified venues instead of generating a silently wrong radar link", () => {
-  for (const venue of ["gc-unknown", "unknown", "gc-gc-gate", "gc-hyperliquid"]) {
+  for (const venue of ["gc-unknown", "unknown", "gc-gc-gate", "gc-hyperliquid", "rh-lighter", "RH Lighter", "LIT"]) {
     assert.equal(readCard(card("Q", ["gold","gold"], [venue,"gate"])), null);
     assert.throws(() => makeRadarUrl({symbol:"Q",mode:"FF",exchanges:[venue,"gate"]}), /Unsupported/);
   }
@@ -122,7 +122,7 @@ test('limit lookup is available for either HL perpetual leg including GC, once p
    const venues=['binance','gate'];venues[side]=venue;
    const details=readLimitCard(card('W',['gold','gold'],venues));
    assert.equal(details.symbol,'W');
-   assert.equal(details.hlTags.length,1);
+   assert.equal(details.legs.length,1);
  }
  assert.equal(readLimitCard(card('BTC',['gold','gold'],['hl','gc-hl'])).symbol,'BTC');
 });
@@ -144,7 +144,7 @@ test('GC-ASTER uses Aster market data without gaining HL limits or native accoun
   assert.equal(details.symbol,'1000TEST');
   assert.equal(readLimitCard(card('TEST',['gold','gold'],venues)),null);
  }
- assert.equal(readLimitCard(card('TEST',['gold','gold'],['gc-aster','gc-hl'])).hlTags.length,1);
+ assert.equal(readLimitCard(card('TEST',['gold','gold'],['gc-aster','gc-hl'])).legs.length,1);
  assert.equal(readBorrowCard(card('TEST',['gold','green','blue'],['binance','gc-aster','全'])),null);
 });
 test('HL query keeps exact coin names and rejects overlong identity',()=>{
@@ -158,4 +158,39 @@ test('borrow estimate requires cross marker and positive sold quantity',()=>{
  for (const marker of ['逐','','普通']) assert.equal(readBorrowCard(card('DEMO',['gold','green','blue'],['binance','bitget',marker])),null);
  for (const qty of ['100 / 0','100 / --','100 / -1','100 / Infinity']) assert.equal(readBorrowCard(card('DEMO',['gold','green','blue'],['binance','bitget','全'],qty)),null);
  assert.ok(readBorrowCard(card('DEMO',['gold','green','blue'],['binance','bitget','全'],'1,000 / 1,000')));
+});
+
+test("Lighter perpetual eligibility follows each tag, independent of counterpart and display order", () => {
+  for (const venue of ["lighter", " GC-Lighter "]) {
+    for (const side of [0, 1]) {
+      const exchanges = ["hl", "hl"]; exchanges[side] = venue;
+      const a = card("1000PEPE", ["gold", "gold"], exchanges);
+      const b = readLimitCard(a);
+      assert.equal(b.legs[side].venue, "lighter");
+      assert.equal(b.legs[1-side].venue, "hl");
+      assert.equal(b.legs[side].symbol, "1000PEPE");
+      const colors = ["gold", "gold"]; colors[side] = "green";
+      assert.deepEqual(readLimitCard(card("ETH", colors, exchanges)).legs.map(l => l.venue), ["hl"]);
+    }
+  }
+  const spot = card("weETH", ["green", "green"], ["lighter", "gate"]);
+  assert.equal(readLimitCard(spot), null);
+  assert.equal(new URL(makeRadarUrl(readCard(spot))).searchParams.get("combo"), "SS.WEETH.lighter.gate");
+  const partial = card("BTC", ["gold", "gold"], ["rh-lighter", "lighter"]);
+  assert.equal(readCard(partial), null);
+  assert.equal(readCard(partial, { forProjection: true }).mode, "-F");
+  assert.equal(readLimitCard(partial).legs.length, 1);
+  assert.equal(readBorrowCard(card("ETH", ["gold","green","blue"], ["okx","gc-lighter","全"])), null);
+});
+
+test("purple two-coin cards use the correct asset for the link and each limit tag", () => {
+  const dual = card("🟪ETH-EWY", ["gold","gold"], ["lighter","gc-lighter"]);
+  assert.deepEqual(readLimitCard(dual).legs.map(l => l.symbol), ["ETH","EWY"]);
+  assert.equal(new URL(makeRadarUrl(readCard(dual))).searchParams.get("combo"), "lighter.F.ETH.lighter.F.EWY");
+  const sr = card("🟪ETH-1000PEPE", ["green","gold"], ["okx","gc-lighter"]);
+  assert.equal(new URL(makeRadarUrl(readCard(sr))).searchParams.get("combo"), "okx.S.ETH.lighter.F.1000PEPE");
+  assert.equal(readLimitCard(sr).legs[0].symbol, "1000PEPE");
+  const mixed = card("🟪BTC-EWY", ["gold","gold"], ["gc-hl","lighter"]);
+  assert.deepEqual(readLimitCard(mixed).legs.map(l => l.symbol), ["BTC-EWY", "EWY"]);
+  assert.equal(readCard(card("ABC-DEF", ["gold","gold"], ["lighter","gate"])).symbols, undefined);
 });

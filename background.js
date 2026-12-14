@@ -1,4 +1,4 @@
-importScripts("limits.js", "astro-reader.js", "rough-risk.js", "projection.js");
+importScripts("limits.js", "astro-reader.js", "rough-risk.js", "lighter.js", "projection.js");
 const queryLimit = FundingRadarLimits.createClient();
 importScripts("hl-cards.js");
 const hlPairReads = new Map();
@@ -68,13 +68,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type !== "hl-limit-query") return;
+  if (!["hl-limit-query", "lighter-limit-query"].includes(message?.type)) return;
   (async () => {
     const { siteOrigin } = await chrome.storage.local.get("siteOrigin");
     if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) || sender.frameId !== 0 ||
         !siteOrigin || new URL(sender.url).origin !== siteOrigin || typeof message.symbol !== "string" || message.symbol.length > 60) {
       throw new Error("查询来源未授权");
     }
+    if (message.type === "lighter-limit-query") return queryProjection.lighterLimit(message.symbol);
     const pairs = await getHlPairs(sender.tab.id, siteOrigin);
     const market = Array.isArray(pairs) && resolveHlMarket(message.symbol, pairs);
     if (!market) return { state: "unknown", reason: "未能从看板配置唯一确认 HL 合约与市场", checkedAt: Date.now() };

@@ -20,10 +20,19 @@
   let stopped = false;
 
   function renderAll() { document.querySelectorAll(".ant-card").forEach(queue); }
-  function limitEnabled(symbol) {
-    const key = symbol.toUpperCase();
-    return manualLimits.has(key) ? manualLimits.get(key)
-      : autoSettings.enabled && (autoSettings.mode === "all" || autoSettings.coins.includes(key));
+  const limitKey = leg => leg.venue + ":" + leg.symbol.toUpperCase();
+  function limitEnabled(key) {
+    if (manualLimits.has(key)) return manualLimits.get(key);
+    // Existing automatic scopes and notifications are specific to HL.
+    return key.startsWith("hl:") && autoSettings.enabled &&
+      (autoSettings.mode === "all" || autoSettings.coins.includes(key.slice(3)));
+  }
+  function presentLimits() {
+    const keys = new Set();
+    document.querySelectorAll(".ant-card").forEach(card => {
+      for (const leg of linking.readLimitCard(card)?.legs || []) keys.add(limitKey(leg));
+    });
+    return keys;
   }
   function stopSymbol(key) {
     limitFlights.delete(key); // Invalidate late responses, including a stop/start race.
@@ -31,26 +40,26 @@
     clearTimeout(expiries.get(key)); expiries.delete(key);
     released.reset(key);
   }
-  function toggleLimit(symbol) {
-    const key = symbol.toUpperCase();
+  function toggleLimit(key) {
     const enabled = !limitEnabled(key);
     manualLimits.set(key, enabled);
     if (enabled) querySymbol(key);
-    else { stopSymbol(key); notifier.clear(); }
+    else { stopSymbol(key); if (key.startsWith("hl:")) notifier.clear(); }
     renderAll();
     if (!autoTimer) scheduleAuto();
   }
-  async function querySymbol(symbol) {
-    const key = symbol.toUpperCase();
+  async function querySymbol(key) {
+    const isHL = key.startsWith("hl:");
+    const symbol = key.slice(key.indexOf(":") + 1);
     if (limitFlights.has(key) || stopped || !limitEnabled(key)) return;
     const token = {};
     limitFlights.set(key, token);
     clearTimeout(expiries.get(key));
-    results.set(key, { state: "loading", reason: "正在查询 HL 公共持仓上限" });
+    results.set(key, { state: "loading", reason: `正在查询 ${isHL ? "HL" : "Lighter"} 公共持仓上限` });
     renderAll();
     let result;
     try {
-      result = await chrome.runtime.sendMessage({ type: "hl-limit-query", symbol });
+      result = await chrome.runtime.sendMessage({ type: isHL ? "hl-limit-query" : "lighter-limit-query", symbol });
       if (!["open", "restricted", "unknown"].includes(result?.state) || !Number.isFinite(result.checkedAt)) throw new Error("查询未返回有效结果");
     } catch (_) {
       result = { state: "unknown", reason: "查询失败，请刷新页面后重试", checkedAt: Date.now() };
@@ -59,11 +68,11 @@
     limitFlights.delete(key);
     results.set(key, result);
     // A response arriving after the tab hides must not consume a release notification.
-    if (!document.hidden || result.state !== "open") {
+    if (isHL && (!document.hidden || result.state !== "open")) {
       const shouldAlert = released(key, result);
-      if (shouldAlert && releaseAlert && releaseCoins.includes(key)) {
+      if (shouldAlert && releaseAlert && releaseCoins.includes(symbol)) {
         const cards = [...document.querySelectorAll(".ant-card")].filter(card =>
-          linking.readLimitCard(card)?.symbol.toUpperCase() === key);
+          linking.readLimitCard(card)?.legs.some(leg => limitKey(leg) === key));
         notifier.notify(symbol, cards);
       }
     }
@@ -76,31 +85,28 @@
     if (autoSettings.mode !== "all" && !autoSettings.coins.length && ![...manualLimits.values()].some(Boolean)) return;
     autoTimer = setTimeout(() => {
       autoTimer = undefined;
-      const symbols = new Set();
-      document.querySelectorAll(".ant-card").forEach(card => {
-        const details = linking.readLimitCard(card);
-        if (details && limitEnabled(details.symbol)) symbols.add(details.symbol);
-      });
-      for (const symbol of symbols) querySymbol(symbol);
+      for (const key of presentLimits()) if (limitEnabled(key)) querySymbol(key);
       scheduleAuto();
     }, immediate ? 0 : autoSettings.interval * 1000);
   }
   function visibilityChanged() { if (document.hidden) notifier.clear(); risk.visibilityChanged(); projection?.visibilityChanged(); renderAll(); scheduleAuto(true); }
 
   function updateLimit(card, details) {
-    // Remove the previous title button and detached badges; retain one control per HL contract tag.
+    const legs = details?.legs || [];
     card.querySelectorAll(".funding-radar-limit-status").forEach(el => el.remove());
     card.querySelectorAll(".funding-radar-limit-button").forEach(el => {
-      if (!details?.hlTags.includes(el.previousElementSibling)) el.remove();
+      if (!legs.some(leg => leg.tag === el.previousElementSibling)) el.remove();
     });
-    if (!details) return;
-    const key = details.symbol.toUpperCase();
-    const active = limitEnabled(key);
-    const result = active ? results.get(key) : null;
-    const fresh = result && Number.isFinite(result.checkedAt) && Date.now() - result.checkedAt < limits.FRESH_MS;
-    const state = fresh && ["open", "restricted"].includes(result.state) ? result.state : "idle";
-    const label = { open: "可", restricted: "限", idle: "查" }[state];
-    for (const tag of details.hlTags) {
+    for (const leg of legs) {
+      const { tag, symbol } = leg;
+      const venue = leg.venue === "hl" ? "HL" : "Lighter";
+      const key = limitKey(leg);
+      const active = limitEnabled(key);
+      const result = active ? results.get(key) : null;
+      const age = result && Date.now() - result.checkedAt;
+      const fresh = result && age >= 0 && age < limits.FRESH_MS;
+      const state = fresh && ["open", "restricted"].includes(result.state) ? result.state : "idle";
+      const label = { open: "可", restricted: "限", idle: "查" }[state];
       let button = tag.nextElementSibling;
       if (!button?.classList.contains("funding-radar-limit-button")) {
         button = document.createElement("button");
@@ -108,8 +114,8 @@
         button.className = "funding-radar-link funding-radar-limit-button";
         button.addEventListener("click", event => {
           event.preventDefault(); event.stopPropagation();
-          const current = linking.readLimitCard(card);
-          if (current?.hlTags.includes(button.previousElementSibling)) toggleLimit(current.symbol);
+          const current = linking.readLimitCard(card)?.legs.find(l => l.tag === button.previousElementSibling);
+          if (current) toggleLimit(limitKey(current));
         });
         tag.insertAdjacentElement("afterend", button);
       }
@@ -117,12 +123,12 @@
       button.dataset.state = state;
       button.setAttribute("aria-pressed", String(active));
       button.setAttribute("aria-busy", String(active && limitFlights.has(key)));
-      button.setAttribute("aria-label", `${active ? "停止" : "开启"} ${details.symbol} HL 自动限仓查询${state !== "idle" ? "，当前" + label : ""}`);
+      button.setAttribute("aria-label", `${active ? "停止" : "开启"} ${symbol} ${venue} 自动限仓查询${state !== "idle" ? "，当前" + label : ""}`);
       const time = fresh ? new Date(result.checkedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "";
       const status = !active ? "点击立即查询并开启自动刷新" : limitFlights.has(key) ? "正在查询，点击停止"
         : fresh && state !== "idle" ? `${result.reason} · 查询 ${time}；点击停止`
-        : `${result?.reason || "结果已过期"}；自动查询已开启，点击停止`;
-      button.title = `${details.symbol}：${status}（间隔 ${autoSettings.interval} 秒）`;
+        : `${fresh ? result.reason || "暂未查到" : "结果已过期"}，自动查询已开启，点击停止`;
+      button.title = `${venue} ${symbol}：${status}（间隔 ${autoSettings.interval} 秒）`;
     }
   }
 
@@ -191,7 +197,7 @@
       count++;
     }
     if (identitiesChanged && !pending.size && (manualLimits.size || limitFlights.size || results.size)) {
-      const present = new Set([...document.querySelectorAll(".ant-card")].map(card => linking.readLimitCard(card)?.symbol.toUpperCase()).filter(Boolean));
+      const present = presentLimits();
       for (const key of new Set([...manualLimits.keys(), ...limitFlights.keys(), ...results.keys()])) {
         if (!present.has(key)) { stopSymbol(key); manualLimits.delete(key); }
       }

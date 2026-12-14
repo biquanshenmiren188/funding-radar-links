@@ -13,7 +13,7 @@ async function harness(config, alertCoins = "", alertEnabled = true) {
   const sandbox = {
     FundingRadarInlineRisk:{create:()=>({start(){},stop(){},render(){},visibilityChanged(){}})},
     FundingRadarLimits:{...limits,createReleaseTracker:()=>limits.createReleaseTracker(()=>clock)}, FundingRadarAlerts:{createNotifier:()=>({notify(symbol){alerts.push(symbol)},clear(){}})},
-    FundingRadarLinking:{DEFAULT_RADAR_ORIGIN:'https://radar.example',readLimitCard:card=>card},
+    FundingRadarLinking:{DEFAULT_RADAR_ORIGIN:'https://radar.example',readLimitCard:card=>({...card,legs:[{venue:'hl',symbol:card.symbol}]})},
     document, location:{origin:'https://dashboard.example'},console,
     setTimeout:(fn,ms)=>{timers.set(++id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),
     requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{},

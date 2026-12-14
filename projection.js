@@ -5,13 +5,13 @@
   // Lookup uses the same minute buckets as weightedHistory; retain raw timestamps
   // for freshness, pagination and conflicting-sample validation.
   const minuteBucket = t => Math.floor(t / MINUTE) * MINUTE;
-  const EXCHANGES = ["binance", "aster", "bybit", "bitget", "gate", "okx", "hyperliquid"];
+  const EXCHANGES = ["binance", "aster", "bybit", "bitget", "gate", "okx", "hyperliquid", "lighter"];
   // User's constant recent-premium scenario. 5/10-minute window selected on
   // development data only; all six adopted at the user's explicit request,
   // including Bitget/Gate where independent error did not consistently improve.
   // Never changes a venue's accrued-history weights or funding formula.
   const FORECAST_METHODS = Object.freeze({ binance: "mean10", aster: "mean10", gate: "mean10",
-    bybit: "mean5", bitget: "mean10", okx: "mean10", hyperliquid: "official" });
+    bybit: "mean5", bitget: "mean10", okx: "mean10", hyperliquid: "official", lighter: "official" });
   const UNVERIFIED = Object.freeze({});
   // 0.005 percentage points, exclusively the historical sampling uncertainty.
   // Future market movement is not bounded by this threshold.
@@ -195,9 +195,14 @@
       method: config.verifyGate ? "Gate 分钟溢价按标记价/指数价换算 · 时间递增加权 · 已核对官方当前费率" : samples === 12 ? "分钟 OHLC 近似 5 秒采样；用每分钟高低值计算采样误差区间" : "官方分钟溢价采样",
       assumption: `以${anchorLabel}外推剩余时间；分钟内保持同一数据快照，未来行情变化仍可造成较大偏差，非最终结算费率` };
   }
-  function createClient(fetcher = fetch, clock = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), { queryTimeoutMs = 20000, fallbackAfterMs = 30000, okxFallbackAfterMs = fallbackAfterMs, currentPremiumTimeoutMs = 5000 } = {}) {
+  function createClient(fetcher = fetch, clock = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), { queryTimeoutMs = 20000, fallbackAfterMs = 30000, okxFallbackAfterMs = fallbackAfterMs, currentPremiumTimeoutMs = 5000, socketFactory } = {}) {
     const flights = new Map(), cache = new Map(), history = new Map(), requests = new Map();
     const lanes = new Map(), currentOnly = new Map();
+    let lighter;
+    function lighterClient() {
+      const api = root.FundingRadarLighter || (typeof module !== "undefined" && require("./lighter.js"));
+      return lighter ??= api.createClient(fetcher, clock, socketFactory);
+    }
     function publish(entry, progress) {
       entry.progress = progress;
       for (const listener of entry.listeners || []) { try { listener(progress); } catch (_) {} }
@@ -474,10 +479,10 @@
       consumerSignal.throwIfAborted();
       if (!EXCHANGES.includes(exchange) || typeof coin !== "string" || !/^[\p{L}\p{N}_-]{1,60}$/u.test(coin)) return { ok: false, error: "币种或交易所未识别" };
       coin = coin.toUpperCase();
-      const key = exchange + ":" + coin, hasHistory = exchange !== "hyperliquid";
+      const key = exchange + ":" + coin, hasHistory = !["hyperliquid", "lighter"].includes(exchange);
       const allowanceMs = exchange === "okx" ? okxFallbackAfterMs : fallbackAfterMs;
       const old = cache.get(key);
-      if (old?.ok && old.kind !== "current-only" && exchange !== "bybit" && exchange !== "hyperliquid" && old.end > clock() &&
+      if (old?.ok && old.kind !== "current-only" && exchange !== "bybit" && hasHistory && old.end > clock() &&
           Math.floor(old.checkedAt / MINUTE) === Math.floor(clock() / MINUTE)) return old;
       if (old && clock() - old.checkedAt < (old.ok ? 9000 : 5000) && (!old.end || clock() < old.end) &&
           (old.kind !== "current-only" || clock() < old.validUntil)) return old;
@@ -508,6 +513,7 @@
         const decorate = result => ({ ok: true, exchange, symbol: coin, ...result,
           diagnostics: { elapsedMs: clock() - began, requests: [...timings] } });
         try {
+          if (exchange === "lighter") return decorate(await lighterClient().project(coin, signal, progress));
           if (exchange === "hyperliquid") return { ...await hyperliquid(coin, signal, progress), diagnostics: { elapsedMs: clock() - began, requests: timings } };
           config = await metadata(exchange, coin, signal, progress);
           if (hasHistory) {
@@ -639,6 +645,7 @@
       }, () => { entry.settled = true; if (flights.get(key) === entry) flights.delete(key); });
       return consume(entry, consumerSignal, onProgress);
     }
+    query.lighterLimit = symbol => lighterClient().limit(symbol);
     return query;
   }
   root.FundingRadarProjection = { project, projectCurrentPremium, reconstruct, reconstructRange, fee, bybitBaseInterest, recentPremium, gatePremiumRows, createClient, EXCHANGES, FORECAST_METHODS, UNVERIFIED, MAX_SAMPLING_ERROR };

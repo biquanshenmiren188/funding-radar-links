@@ -77,3 +77,26 @@ test('removed last card and disabled scope cancel worker requests; shared cards 
   assert.deepEqual(new Set(cancels.map(m=>m.requestId)),new Set(queries.map(m=>m.requestId)));
   h.ui.stop();
 });
+
+test('Lighter spread scheduling uses each leg symbol, and refreshes at settlement despite a longer interval', async () => {
+  const h = harness(m => ({ok:true,exchange:m.exchange,symbol:m.symbol,checkedAt:100000,end:h.calls.length===1?105000:3705000}));
+  h.cards.splice(0, h.cards.length, {symbol:'ETH-EWY',symbols:['ETH','EWY'],mode:'FF',
+    exchanges:['binance','lighter'],querySelectorAll:()=>[]});
+  h.ui.start({startMode:'selected',coins:'EWY',interval:300});await h.flush();
+  assert.deepEqual(h.calls.map(m=>m.exchange+':'+m.symbol),['lighter:EWY']);
+  await h.tick(4999);assert.equal(h.calls.length,1);
+  await h.tick(1);assert.equal(h.calls.length,2);
+  h.ui.stop();
+});
+
+test('first-sample wait retries after 10 seconds and restores the configured interval on recovery', async () => {
+  const h = harness(m => h.calls.length === 1 ? {ok:false, waitingForSample:true}
+    : {ok:true,exchange:m.exchange,symbol:m.symbol,checkedAt:110000,end:3600000});
+  h.cards.splice(0, h.cards.length, {symbol:'EWY',mode:'FS',exchanges:['lighter','gate'],querySelectorAll:()=>[]});
+  h.ui.start({startMode:'all',interval:300});await h.flush();
+  assert.equal(h.calls.length,1);
+  await h.tick(9999);assert.equal(h.calls.length,1);
+  await h.tick(1);assert.equal(h.calls.length,2);
+  await h.tick(30000);assert.equal(h.calls.length,2);
+  h.ui.stop();
+});
