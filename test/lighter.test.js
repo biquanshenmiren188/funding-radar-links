@@ -306,3 +306,30 @@ test('rejecting out-of-window mixtures and handling a slightly fast server clock
   const next = frame(start + H + 1000, {funding_timestamp:start + H});
   assert.equal(projection(market, next, start + H - 500).waitingForSample, true);
 });
+
+test('the official funding second can have milliseconds, but never crosses hours or borrows a future receipt', () => {
+  for (const ms of [0, 1, 2, 999]) {
+    const next = projection(market, frame(now, { funding_timestamp: start + ms,
+      premium: '-1.5146', current_funding_rate: '-0.1862', funding_rate: '-0.1913' }), now);
+    assert.equal(next.predicted, -.1862 / 100);
+    assert.equal(next.previousRate, -.1913 / 100);
+    assert.equal(next.end, start + H);
+    assert.equal(next.dataAsOf, now);
+  }
+  for (const funding_timestamp of [start - 1, start - H + 2, start + 1000, start / 1000,
+    start + 0.5, String(start + 2), start + H + 2, null]) {
+    assert.throws(() => projection(market, frame(now, { funding_timestamp }), now));
+  }
+  assert.throws(() => projection(market, frame(start + 1, { funding_timestamp: start + 2 }), start + 1));
+});
+
+test('millisecond offsets preserve rollover waiting and genuine zeros across market IDs', () => {
+  const at = start + 8000;
+  const data = frame(at, { premium: '0', funding_timestamp: start + 2, current_funding_rate: '0.0004', funding_rate: '0.0004' });
+  data.market_stats[0] = { ...ethRow, funding_timestamp: start - H + 2 };
+  assert.ok(projection(market, data, at).waitingForSample);
+  data.market_stats[0].funding_timestamp = start + 2;
+  assert.equal(projection(market, data, at).predicted, .0004 / 100);
+  assert.ok(projection(market, frame(at, { funding_timestamp: start - H + 2 }), at).waitingForSample);
+  assert.ok(projection(market, frame(start + H + 1000, { funding_timestamp: start + H + 2 }), start + H - 500).waitingForSample);
+});

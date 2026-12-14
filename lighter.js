@@ -84,6 +84,13 @@
       n > 0 && n < 10 && truncate((previous + n * raw) / (n + 1)) === current);
   }
 
+  // The stream carries milliseconds, while /fundings represents the same
+  // settlement in seconds. Accept only that exact second, never a future row.
+  function receiptAt(row, start, timestamp) {
+    const t = row?.funding_timestamp;
+    return Number.isSafeInteger(t) && t >= start && t < start + 1000 && t <= timestamp;
+  }
+
   function projection(market, message, now) {
     const { timestamp, market_stats: stats } = message;
     const row = stats?.[market.market_id];
@@ -100,9 +107,9 @@
     // floor by coincidence, it isn't a new forecast until a sample arrives.
     const waiting = { ok: false, waitingForSample: true, checkedAt: now,
       error: "等待 Lighter 本小时首个溢价样本，约 10 秒后自动重查" };
-    if (timestamp < start || timestamp >= start + HOUR || row.funding_timestamp !== start) {
-      if (now - start < 90000 && row.funding_timestamp === start - HOUR) return waiting;
-      if (timestamp >= start + HOUR && row.funding_timestamp === start + HOUR) return waiting;
+    if (timestamp < start || timestamp >= start + HOUR || !receiptAt(row, start, timestamp)) {
+      if (now - start < 90000 && receiptAt(row, start - HOUR, timestamp)) return waiting;
+      if (timestamp >= start + HOUR && receiptAt(row, start + HOUR, timestamp)) return waiting;
       throw new Error("Lighter 结算时间与本小时不匹配");
     }
     for (const field of ["base_interest_rate", "funding_clamp_small", "funding_clamp_big"]) {
@@ -111,7 +118,7 @@
     const current = decimal(row.current_funding_rate), previous = decimal(row.funding_rate);
     const premium = decimal(row.premium);
     if (timestamp - start < 90000 && premium === 0 && current === previous &&
-        !Object.values(stats).some(r => r?.funding_timestamp === start && Math.abs(Number(r.premium)) > 0)) {
+        !Object.values(stats).some(r => receiptAt(r, start, timestamp) && Number.isFinite(Number(r.premium)) && Number(r.premium) !== 0)) {
       return waiting;
     }
     const raw = rawHourlyPercent(premium, market);
