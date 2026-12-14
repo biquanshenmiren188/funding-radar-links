@@ -36,6 +36,36 @@
   opacity: .9;
 }
 .funding-radar-link:hover { opacity: 1; text-decoration: underline !important; }
+/* The dashboard places the two clickable spreads absolutely, immediately
+   before the exchange row. Let their natural widths choose the line, without
+   moving React nodes, copying prices or measuring on each quote tick. */
+:is(.ant-card-body, .ant-card-body > div):has(> p:first-child[style*="absolute"] > span:first-child + span:last-child):has(> p:first-child + p > .funding-radar-limit-button) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+
+  & > p:nth-child(2) {
+    order: -2;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+  & > p:nth-child(2) > .funding-radar-limit-button { margin-inline-start: 2px !important; }
+  & > p:first-child {
+    order: -1;
+    position: static !important;
+    align-self: center;
+    margin: 4px 0 4px auto !important;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  & > :nth-child(n+3) {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  /* Sibling paragraph margins no longer collapse inside a flex container. */
+  & > p:nth-child(n+3)[style*="margin: 4px 0"] { margin-top: 0 !important; }
+}
 .funding-radar-limit-button { background: transparent; cursor: pointer; font-family: inherit; }
 .funding-radar-limit-button { margin-right: 5px; min-width: 23px; justify-content: center; }
 .funding-radar-limit-button[data-state="open"] { color: #096c38 !important; background: #e7f6eb; }
