@@ -22,7 +22,7 @@ function harness(build, exportName, origin = 'https://dashboard.example.com') {
   vm.runInNewContext(source, context);
   return { calls, imports, client, context, read: () => context.readAstroRiskSnapshot(context.location.origin) };
 }
-for (const [build, exp] of [['index-CW16nN3e.js', 'cD'], ['index-UbpzoVda.js', 'cE'], ['index-CftXA7IB.js', 'cF']]) {
+for (const [build, exp] of [['index-CW16nN3e.js', 'cD'], ['index-UbpzoVda.js', 'cE'], ['index-CftXA7IB.js', 'cF'], ['index-BLrCsfEs.js', 'cU']]) {
   test(`verified ${build} uses its correct export and only returns risk fields`, async () => {
     const h = harness(build, exp), snapshot = await h.read();
     assert.deepEqual(h.calls, ['/api/config', '/api/ex-position?ex=bitget']);
@@ -78,4 +78,12 @@ test('malformed account produces an error instead of a numeric estimate', async 
   const result = await h.read();
   assert.match(result.accounts.bitget.error, /查询失败/);
   assert.equal(result.accounts.bitget.displayedMargin, undefined);
+});
+
+test('multiple distinct same-site entry points do not trigger any reads', async () => {
+  const h = harness('index-BLrCsfEs.js', 'cU');
+  h.context.document.querySelectorAll = () => [{src:'/assets/index-first.js'}, {src:'/assets/index-other.js'}];
+  await assert.rejects(h.read(), /入口/);
+  assert.deepEqual(h.imports, []);
+  assert.deepEqual(h.calls, []);
 });

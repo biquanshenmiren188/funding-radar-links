@@ -194,3 +194,51 @@ test("purple two-coin cards use the correct asset for the link and each limit ta
   assert.deepEqual(readLimitCard(mixed).legs.map(l => l.symbol), ["BTC-EWY", "EWY"]);
   assert.equal(readCard(card("ABC-DEF", ["gold","gold"], ["lighter","gate"])).symbols, undefined);
 });
+
+test("purple FR and SR keep the native leg order without a Lighter side", () => {
+  for (const [colors, exchanges, combo] of [
+    [["gold","gold"], ["binance","okx"], "binance.F.BTC.okx.F.ETH"],
+    [["green","gold"], ["gate","gc-aster"], "gate.S.BTC.aster.F.ETH"],
+    [["gold","gold"], ["gc-hl","bybit"], "hyperliquid.F.BTC.bybit.F.ETH"],
+    [["gold","gold"], ["bybit","bybit"], "bybit.F.BTC.bybit.F.ETH"]
+  ]) {
+    const c = card("🟪BTC-ETH", colors, exchanges);
+    assert.deepEqual(readCard(c, { forProjection: true }).symbols, ["BTC","ETH"]);
+    assert.equal(new URL(makeRadarUrl(readCard(c))).searchParams.get("combo"), combo);
+  }
+  const hl = card("🟪ETH-EWY", ["green","gold"], ["gate","gc-hl"]);
+  assert.equal(readLimitCard(hl).legs[0].symbol, "ETH-EWY");
+  assert.equal(readCard(hl, { forProjection: true }).symbols[1], "EWY");
+  assert.equal(new URL(makeRadarUrl(readCard(hl))).searchParams.get("combo"), "gate.S.ETH.hyperliquid.F.xyz:EWY");
+  const chinese = card("🟪龙虾-1000PEPE", ["gold","gold"], ["gate","gc-aster"]);
+  assert.equal(new URL(makeRadarUrl(readCard(chinese))).searchParams.get("combo"), "gate.F.龙虾.aster.F.1000PEPE");
+});
+test("never split ordinary names or invent legs for malformed spread names", () => {
+  for (const title of ["ABC-DEF", "🟪BTC"]) assert.equal(readCard(card(title, ["gold","gold"])).symbols, undefined);
+  for (const title of ["🟪BTC-ETH-X","🟪BTC-","🟪ERR_NAME","🟪BTC-??"]) {
+    const c = card(title, ["gold","gold"], ["gc-lighter","okx"]);
+    assert.equal(readCard(c), null);
+    assert.equal(readCard(c, {forProjection:true}), null);
+    assert.equal(readLimitCard(c), null);
+  }
+});
+test("an unresolved delivery contract cannot be routed or priced as a perpetual", () => {
+  const c = card("BTC", ["gold","gold"], ["lighter","gc-hl"]);
+  const find = c.querySelector;
+  c.querySelector = selector => selector.includes("交割") ? {textContent:"交割"} : find(selector);
+  assert.equal(readCard(c), null);
+  assert.equal(readCard(c, {forProjection:true}), null);
+  assert.deepEqual(readLimitCard(c).legs.map(l => l.venue), ["hl"]);
+});
+test("stock spot venue stays distinct while its supported opposite perpetual can be calculated", () => {
+  for (const venue of ["gc-gates", "gates"]) {
+    const c = card("🟪NVDA-EWY", ["green","gold"], [venue, "gc-hl"]);
+    assert.equal(readCard(c), null);
+    const d = readCard(c, {forProjection:true});
+    assert.equal(d.mode, "-F");
+    assert.deepEqual(d.exchanges, [null, "hyperliquid"]);
+    assert.equal(d.symbols[1], "EWY");
+    assert.equal(readLimitCard(c).legs[0].symbol, "NVDA-EWY");
+    assert.equal(readBorrowCard(card("NVDA", ["gold","green","blue"], ["gate",venue,"全"])), null);
+  }
+});

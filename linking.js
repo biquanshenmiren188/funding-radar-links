@@ -28,6 +28,7 @@
     return null;
   }
 
+  const legSymbol = /^[\p{L}\p{N}_]{1,60}$/u;
   function cardElements(card) {
     const nameElement = card.querySelector(".ant-card-head .pair-name-link");
     const symbol = normalizeSymbol(nameElement?.textContent);
@@ -40,10 +41,13 @@
     if (tags.length !== 2) return null;
     // Only purple-square strategies carry two different asset names. A
     // hyphen in an ordinary symbol alone must not split a market in two.
-    const parts = nameElement.textContent.trimStart().startsWith("🟪") &&
-      tags.some(tag => normalizeExchange(tag.textContent) === "lighter") ? symbol.split("-") : [];
-    const symbols = parts.length === 2 && parts.every(s => /^[a-z0-9_]{1,60}$/i.test(s)) ? parts : null;
-    return { nameElement, symbol, tags, exchangeRow, symbols };
+    const spread = nameElement.textContent.trimStart().startsWith("🟪");
+    const parts = spread && symbol.includes("-") ? symbol.split("-") : null;
+    if (spread && (symbol === "ERR_NAME" || (parts && (parts.length !== 2 || !parts.every(s => legSymbol.test(s)))))) return null;
+    // The badge does not say which side has a delivery date. A perpetual
+    // lookup by ticker alone would silently substitute the wrong instrument.
+    const delivery = card.querySelector('.ant-card-head .ant-tag[title="该卡片包含交割合约"]')?.textContent?.trim() === "交割";
+    return { nameElement, symbol, tags, exchangeRow, symbols: parts, delivery };
   }
 
   // Use the same full title as the configured-market lookup. A successful
@@ -71,12 +75,16 @@
 
   function readCard(card, { forProjection = false } = {}) {
     const elements = cardElements(card);
-    if (!elements) return null;
+    if (!elements || elements.delivery) return null;
     const { nameElement, symbol, tags } = elements;
 
     const mode = legType(tags[0].classList) + legType(tags[1].classList);
     const exchanges = Array.from(tags, tag => normalizeExchange(tag.textContent));
-    const partial = forProjection && exchanges.includes("lighter");
+    // Gate stock spot has no equivalent Radar market. Keep the verified
+    // contract on the other side, without substituting ordinary Gate spot.
+    const stockSpot = tags.some((tag, i) => mode[i] === "S" && /^(?:gc-)?gates$/i.test(tag.textContent.trim()));
+    const partial = forProjection && (exchanges.includes("lighter") || (stockSpot && exchanges.includes(null) &&
+      exchanges.some((ex, i) => ex && mode[i] === "F")));
     if (!partial && exchanges.includes(null)) return null;
     if (mode === "SS" && exchanges[0] === exchanges[1]) return null;
     const details = { nameElement, symbol, mode, exchanges, ...(elements.symbols && { symbols: elements.symbols }) };
@@ -87,8 +95,7 @@
       details.symbols[hl.index] = hl.market;
     }
     if (partial) {
-      // An unknown opposite venue prevents a Radar link but cannot prevent
-      // a verified Lighter leg from displaying its own hourly estimate.
+      // Only supported legs may request a rate. The full link still needs both venues.
       details.mode = [...mode].map((kind, i) => exchanges[i] ? kind : "-").join("");
       details.tags = tags;
     }
@@ -118,7 +125,7 @@
       const venue = normalizeExchange(tag.textContent);
       // The HL resolver needs the full title to match the configured DEX.
       if (venue === "hyperliquid") legs.push({ tag, venue: "hl", symbol });
-      if (venue === "lighter") {
+      if (venue === "lighter" && !elements.delivery) {
         const peer = tags[1-i];
         const qualified = /^(?:io|xyz):EWY$/i.test(symbol) && normalizeExchange(peer.textContent) === "hyperliquid" && legType(peer.classList) === "F";
         legs.push({ tag, venue, symbol: qualified ? "EWY" : symbols?.[i] || symbol });
@@ -151,7 +158,7 @@
       symbols[hl.index] = hl.market;
     }
     url.searchParams.set("q", hl?.market === "io:EWY" ? hl.market : baseSymbol);
-    if (symbols && !symbols.every((s,i) => typeof s === "string" && (/^[a-z0-9_]{1,60}$/i.test(s) || (hl?.index === i && s === hl.market)))) {
+    if (symbols && !symbols.every((s,i) => typeof s === "string" && (legSymbol.test(s) || (hl?.index === i && s === hl.market)))) {
       throw new Error("Invalid leg symbols");
     }
     url.searchParams.set("combo", symbols
