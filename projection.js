@@ -53,6 +53,24 @@
     }
     return result;
   }
+  // Stocks: premium_index already supplies the minute premium. A second
+  // mark/index correction distorts it. See audit/gate-stocks-20261224.json.
+  function gateStockNumber(value) {
+    if (typeof value !== "number" && !(typeof value === "string" && value.trim()))
+      throw new Error("Gate 股票永续缺少有效参数");
+    return number(value);
+  }
+  function gateStockPremiumRows(premium) {
+    if (!Array.isArray(premium)) throw new Error("Gate 股票永续历史数据异常");
+    const minutes = new Map();
+    for (const row of premium) {
+      const t = gateStockNumber(row?.t) * 1000, close = gateStockNumber(row?.c);
+      if (!Number.isSafeInteger(t) || t <= 0 || t % MINUTE !== 0) throw new Error("Gate 分钟边界异常");
+      if (minutes.has(t) && minutes.get(t).close !== close) throw new Error("Gate 同一分钟溢价冲突");
+      minutes.set(t, {t, p:close, close});
+    }
+    return [...minutes.values()];
+  }
   function weightedHistory(config, rows, minutes, asOf) {
     const { start, samples, equal, sampleOffset = 0 } = config;
     const byMinute = new Map();
@@ -179,7 +197,7 @@
     const { past, weight, latest, low, high, ema30 } = weightedHistory(config, rows, elapsed, dataAsOf);
     if (!latest || now - latest.t > 120000 + maxLag * MINUTE) throw new Error("最新溢价尚未更新，稍后重试");
     if (config.verifyGate && weight > 0 &&
-        (!Number.isFinite(config.officialRate) || Math.abs(fee(past / weight, config) - config.officialRate) > 0.00000050001)) {
+        (!Number.isFinite(config.officialRate) || Math.abs(fee(past / weight, config) - config.officialRate) > (config.gateStock ? 0.00000005001 : 0.00000050001))) {
       throw new Error("Gate 本周期计算与官方费率尚未同步，正在重新核对");
     }
     const n = hours * 60 * samples;
@@ -199,7 +217,8 @@
       currentPremium: latest.close, forecastPremium, forecastMethod, premiumAt: latest.t, dataAsOf, historyLagMinutes, futureWeightRatio: futureWeight / total, average,
       observedMinutes: elapsed, totalMinutes: hours * 60, end, hours, floor, cap,
       officialRate: config.officialRate, checkedAt: now,
-      method: config.verifyGate ? "Gate 分钟溢价按标记价/指数价换算 · 时间递增加权 · 已核对官方当前费率" : samples === 12 ? "分钟 OHLC 近似 5 秒采样；用每分钟高低值计算采样误差区间" : "官方分钟溢价采样",
+      method: config.gateStock ? "Gate 股票 / ETF 永续 · 官方分钟溢价直接加权 · 已核对官方当前费率"
+        : config.verifyGate ? "Gate 分钟溢价按标记价/指数价换算 · 时间递增加权 · 已核对官方当前费率" : samples === 12 ? "分钟 OHLC 近似 5 秒采样；用每分钟高低值计算采样误差区间" : "官方分钟溢价采样",
       assumption: `以${anchorLabel}外推剩余时间；分钟内保持同一数据快照，未来行情变化仍可造成较大偏差，非最终结算费率` };
   }
   function createClient(fetcher = fetch, clock = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), { queryTimeoutMs = 20000, fallbackAfterMs = 30000, okxFallbackAfterMs = fallbackAfterMs, currentPremiumTimeoutMs = 5000, socketFactory } = {}) {
@@ -347,7 +366,7 @@
       const json = (url, body) => requestJson(url, body, signal, progress);
       if (UNVERIFIED[exchange]) throw new Error(UNVERIFIED[exchange]);
       const symbol = `${coin}USDT`;
-      let hours, end, floor, cap, interest = 0.0001, officialRate, serverTime, livePremium;
+      let hours, end, floor, cap, interest = 0.0001, officialRate, serverTime, livePremium, gateStock = false;
       if (exchange === "binance" || exchange === "aster") {
         const base = exchange === "binance" ? "https://fapi.binance.com" : "https://fapi.asterdex.com";
         const p = await json(url(base, "/fapi/v1/premiumIndex", { symbol }));
@@ -395,7 +414,16 @@
         livePremium = finite(p.premium) ? Number(p.premium) : null;
       } else if (exchange === "gate") {
         const p = await json(`https://api.gateio.ws/api/v4/futures/usdt/contracts/${encodeURIComponent(coin + "_USDT")}`);
-        if (p.name !== coin + "_USDT" || p.type !== "direct" || p.contract_type || p.is_pre_market || p.in_delisting || p.status !== "trading") throw new Error("该合约当前不在普通永续范围");
+        gateStock = p.contract_type === "stocks";
+        if (p.name !== coin + "_USDT" || p.type !== "direct" || (p.contract_type && !gateStock) ||
+            p.is_pre_market || p.in_delisting || p.status !== "trading") throw new Error("该合约当前不在已核实的永续范围");
+        if (gateStock) {
+          if (p.is_pre_market !== false || p.in_delisting !== false || gateStockNumber(p.interest_rate) !== 0 ||
+              ![3600, 14400, 28800].includes(gateStockNumber(p.funding_interval)) ||
+              gateStockNumber(p.funding_next_apply) % 60 !== 0 || gateStockNumber(p.funding_rate_limit) <= 0 ||
+              Math.abs(gateStockNumber(p.funding_rate)) > gateStockNumber(p.funding_rate_limit))
+            throw new Error("Gate 股票永续参数未核实");
+        }
         hours = number(p.funding_interval) / 3600; end = number(p.funding_next_apply) * 1000;
         cap = number(p.funding_rate_limit); floor = -cap; interest = number(p.interest_rate) / 3;
         officialRate = number(p.funding_rate); serverTime = clock();
@@ -413,7 +441,7 @@
         // Bybit's audited settlement alignment uses the candle stamped at the
         // sample endpoint. That candle itself must finish before a live forecast.
         forecastLagMinutes: exchange === "bybit" ? 1 : 0,
-        verifyGate: exchange === "gate", maxHistoryLagMinutes: 5,
+        verifyGate: exchange === "gate", gateStock, maxHistoryLagMinutes: 5,
         bounded: samples === 12, livePremium,
         equal: ["binance", "aster"].includes(exchange) && hours === 1, serverTime };
     }
@@ -467,7 +495,7 @@
       config.livePremium = latest.value; config.livePremiumAt = latest.at;
       config.livePremiumSourceTime = latest.t; config.livePremiumSource = source;
     }
-    async function candles(exchange, coin, start, end, signal, progress) {
+    async function candles(exchange, coin, start, end, signal, progress, gateStock) {
       const json = (url, body) => requestJson(url, body, signal, progress);
       const symbol = coin + "USDT";
       let data;
@@ -479,6 +507,7 @@
         data = (await json(url("https://api.bybit.com", "/v5/market/premium-index-price-kline", { category: "linear", symbol, interval: "1", start, end, limit: 1000 }))).result?.list;
       } else if (exchange === "gate") {
         data = await json(url("https://api.gateio.ws", "/api/v4/futures/usdt/premium_index", { contract: coin + "_USDT", from: Math.floor(start / 1000), to: Math.floor(end / 1000), interval: "1m", limit: 1000 }));
+        if (gateStock) return gateStockPremiumRows(data);
         const priceParams = { from: Math.floor((start - MINUTE) / 1000), to: Math.floor(end / 1000), interval: "1m" };
         const marks = await json(url("https://api.gateio.ws", "/api/v4/futures/usdt/candlesticks", { ...priceParams, contract: "mark_" + coin + "_USDT" }));
         const indices = await json(url("https://api.gateio.ws", "/api/v4/futures/usdt/candlesticks", { ...priceParams, contract: "index_" + coin + "_USDT" }));
@@ -544,12 +573,12 @@
           config = await metadata(exchange, coin, signal, progress);
           if (hasHistory) {
             validateConfig(config, clock());
-            if (state && (state.start !== config.start || state.hours !== config.hours)) {
+            if (state && (config.gateStock || state.start !== config.start || state.hours !== config.hours)) {
               currentOnly.delete(key); state = null;
               timeoutMs = allowanceMs;
               clearTimeout(deadline); deadline = setTimeout(expire, Math.max(0, timeoutMs - (clock() - began)));
             }
-            if (exchange !== "okx") {
+            if (exchange !== "okx" && !config.gateStock) {
               // Obtain a small, separate current snapshot before a long history
               // request can occupy the venue lane. Its failure never blocks an
               // otherwise valid normal projection or fabricates history points.
@@ -569,7 +598,7 @@
           }
           historyStarted = true;
           let saved = history.get(key);
-          if (saved?.start !== config.start || saved?.hours !== config.hours) saved = null;
+          if (saved?.start !== config.start || saved?.hours !== config.hours || !!saved?.gateStock !== config.gateStock) saved = null;
           const merged = new Map((saved?.rows || []).map(r => [r.t, r]));
           const complete = r => r && [r.t, r.p, r.close].every(Number.isFinite) && (r.count === undefined || r.count === config.samples) &&
             (!config.bounded || ([r.low, r.high].every(Number.isFinite) && r.low <= r.p && r.p <= r.high && r.low <= r.close && r.close <= r.high));
@@ -596,7 +625,7 @@
             if (exchange === "okx" && ranges.length > 1) ranges = [{ start: ranges[0].start, end: ranges.at(-1).end }];
             for (const range of ranges) {
               progress({ stage: "history", from: range.start, to: Math.min(range.end, config.serverTime) });
-              const part = await candles(exchange, coin, range.start, Math.min(range.end, config.serverTime), signal, progress);
+              const part = await candles(exchange, coin, range.start, Math.min(range.end, config.serverTime), signal, progress, config.gateStock);
               for (const r of part) if (!complete(merged.get(r.t)) || complete(r)) merged.set(r.t, r);
               // Preserve validated minutes even when a later gap or request fails.
               // Gate consistency repairs replace the whole three-series snapshot.
@@ -623,8 +652,12 @@
             await bounded(sleep(700), signal);
             if (exchange === "gate") {
               const { livePremium, livePremiumAt, livePremiumSourceTime, livePremiumSource } = config;
-              config = { ...await metadata(exchange, coin, signal, progress),
-                livePremium, livePremiumAt, livePremiumSourceTime, livePremiumSource };
+              const next = await metadata(exchange, coin, signal, progress);
+              if (next.gateStock !== config.gateStock || next.end !== config.end) {
+                historyStarted = false;
+                throw new Error("Gate 合约类型或结算周期改变，等待下一次读取");
+              }
+              config = { ...next, livePremium, livePremiumAt, livePremiumSourceTime, livePremiumSource };
               merged.clear(); // new settlement cycle or a corrected input must not retain an old join
             }
             progress({ stage: "repair" });
@@ -633,12 +666,13 @@
             result = project(config, rows, config.serverTime);
           }
           if (clock() >= config.end || clock() - result.checkedAt >= 120000) throw new Error("周期已切换或响应超时，请重新计算");
-          history.set(key, { start: config.start, hours: config.hours, rows: rows.filter(complete) });
+          history.set(key, { start: config.start, hours: config.hours, gateStock: config.gateStock, rows: rows.filter(complete) });
           if (history.size > 100) history.delete(history.keys().next().value);
           if (hasHistory) currentOnly.delete(key);
           return decorate(result);
         } catch (e) {
-          if (hasHistory && historyStarted && !controller.signal.aborted) {
+          // A stock estimate requires a complete history and a matching official rate.
+          if (hasHistory && historyStarted && !config?.gateStock && !controller.signal.aborted) {
             if (!state && !budget.signal.aborted) {
               // A fast HTTP failure or a detected gap must not bypass the initial
               // thirty-second history allowance. The original deadline keeps running.
@@ -674,6 +708,6 @@
     query.lighterLimit = symbol => lighterClient().limit(symbol);
     return query;
   }
-  root.FundingRadarProjection = { project, projectCurrentPremium, reconstruct, reconstructRange, fee, bybitBaseInterest, recentPremium, gatePremiumRows, createClient, EXCHANGES, FORECAST_METHODS, UNVERIFIED, MAX_SAMPLING_ERROR };
+  root.FundingRadarProjection = { project, projectCurrentPremium, reconstruct, reconstructRange, fee, bybitBaseInterest, recentPremium, gatePremiumRows, gateStockPremiumRows, createClient, EXCHANGES, FORECAST_METHODS, UNVERIFIED, MAX_SAMPLING_ERROR };
   if (typeof module !== "undefined") module.exports = root.FundingRadarProjection;
 })(globalThis);
