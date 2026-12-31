@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>探查算 · 卡片兼容性测试</title>
+<link rel="stylesheet" href="../content.css">
+<style>
+  * { box-sizing: border-box; }
+  body { font: 13px/1.55 system-ui,sans-serif; background:#f3f6f9; color:#294057; margin:20px; }
+  #cards { display:flex; flex-wrap:wrap; gap:15px; align-items:flex-start; }
+  .ant-card { background:white; border:1px solid #e3ebf2; border-radius:10px; width:330px; position:relative; }
+  .ant-card-head { border-bottom:1px solid #e3ebf2; padding:8px 12px; min-height:39px; }
+  .pair-name-link { font-size:14px; font-weight:650; }
+  .ant-card-body { padding:8px 12px; }
+  .ant-tag { display:inline-block; border-radius:4px; padding:0 7px; font-size:12px; line-height:20px; border:1px solid #ffd78d; background:#fffbe6; color:#966109; }
+  .ant-tag-green { border-color:#b7eb8f; background:#f6ffed; color:#387d26; }
+  .ant-tag-blue { border-color:#91caff; background:#e6f4ff; color:#0958d9; }
+  #report { font-size:16px; font-weight:600; }
+</style>
+<p id="report">正在核对模拟卡片</p>
+<main id="cards"></main>
+<script>
+  const calls = [];
+  const store = {siteOrigin:location.origin, radarOrigin:"https://radar.example.test", fundingAutoQuery:{startMode:"manual"}};
+  window.chrome = {
+    storage:{local:{get:async()=>store},onChanged:{addListener(){},removeListener(){}}},
+    runtime:{sendMessage:async msg=>{
+      calls.push(msg);
+      if (msg.type.endsWith("-limit-query")) return {state:"open",reason:"模拟",checkedAt:Date.now()};
+      if (msg.type!=="funding-projection") return {ok:false};
+      return {...msg,ok:true,checkedAt:Date.now(),end:Date.now()+120000,hours:4,kind:"official",
+        predicted:msg.symbol==="ETH"?-.00123:.00012,method:"模拟",assumption:"仅供排版测试"};
+    }}
+  };
+  const root = document.getElementById("cards");
+  const el = (s,x=root) => x.querySelector(s);
+  const all = (s,x=root) => [...x.querySelectorAll(s)];
+  const buttons = c => all(".funding-radar-projection-button:not([hidden])",c);
+  const outputs = c => all(".funding-radar-projection-result:not([hidden])",c);
+  const check = (v,msg) => { if (!v) throw new Error(msg); };
+  const frame = () => new Promise(r=>requestAnimationFrame(r));
+  async function settle(){await frame();await frame();await frame()}
+  const tag = (c,v) => '<span class="ant-tag ant-tag-'+c+'" style="margin-inline-end:4px">'+v+'</span>';
+  function add(name,mode,buy,sell,en=false,delivery=false) {
+    const c = document.createElement("section");
+    c.className = "ant-card pair-card";
+    c.innerHTML = '<div class="ant-card-head"><div><span class="pair-name-link">'+name+'</span>'+
+      (delivery?'<span class="ant-tag ant-tag-gold" title="该卡片包含交割合约">交割</span>':'')+'</div></div>'+
+      '<div class="ant-card-body"><div><p class="diff" style="position:absolute;top:40px;right:8px;color:#d22">'+
+      '<span style="cursor:pointer">-1.20%</span> / <span style="cursor:pointer">-1.16%</span></p>'+
+      '<p class="venues" style="margin:4px 0">'+(en?'Exchange':'交易所')+': '+
+      [buy,sell].map((v,i)=>mode[i]==="S"?tag("green",v)+tag("blue","全"):tag("gold",v)).join('')+
+      '</p><p style="margin:4px 0">'+(en?'Position Amount':'仓位数量')+': 0 / 0</p></div></div>';
+    root.append(c);
+    return c;
+  }
+  function index(c,label) {
+    const row = document.createElement("p");
+    row.className = "premium";
+    row.style.margin = "4px 0";
+    row.innerHTML = label+': <span>--  |  -0.124</span>';
+    el(".ant-card-body > div",c).append(row);
+    return row;
+  }
+  const ff = add('<span>🟪</span>BTC-ETH',"FF","binance","aster");
+  const fs = add('<span>🟩</span>BTC',"FS","bybit","gate");
+  const sf = add("ETH","SF","gate","bitget",true);
+  const ss = add("BTC","SS","gate","bitget");
+  const hl = add("BTC","FF","gc-hl","gc-lighter");
+  const delivery = add("ETH","FF","gate","okx",false,true);
+  const other = add("BTC","FF","unknown","gate");
+  const wide = add("ETH","FF","gc-binance","gc-bybit");
+  const report = document.getElementById("report");
+  let count = 0;
+  function inspect(c,width){
+    const price = el(".diff",c).getBoundingClientRect();
+    const rect = c.getBoundingClientRect();
+    for(const node of all(".venues .ant-tag,.venues button:not([hidden]),.venues .funding-radar-projection-result:not([hidden])",c)){
+      const r = node.getBoundingClientRect();
+      check(r.width>0 && r.left>=rect.left && r.right<=rect.right+1,"按钮越界 "+width);
+      check(r.right<=price.left||r.left>=price.right||r.top>=price.bottom||r.bottom<=price.top,"遮挡价差 "+width);
+      if(r.bottom<innerHeight && r.right<innerWidth) check(node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),"点击被遮挡 "+width);
+    }
+    count++;
+  }
+  async function verify(){
+    await document.fonts.ready;
+    await settle();
+    check(calls.length===0,"默认不应查询");
+    check([ff,fs,sf,ss,hl,delivery,other,wide].map(c=>buttons(c).length).join()==="2,1,1,0,2,0,0,2","检查合约腿数量");
+    check(all("a.funding-radar-link").length===6 && all(".funding-radar-limit-button").length===2,"探和查的范围");
+    check(new URL(el("a",ff).href).searchParams.get("combo")==="binance.F.BTC.aster.F.ETH","双币跳转顺序");
+    check(buttons(fs)[0].getAttribute("aria-label").includes("bybit BTC 左") && buttons(sf)[0].getAttribute("aria-label").includes("bitget ETH 右"),"现货旁的合约错位");
+    const limits = all(".funding-radar-limit-button",hl);
+    check(limits.every(n=>n.previousElementSibling.matches(".ant-tag-gold")&&n.nextElementSibling.matches(".funding-radar-projection-fallback")),"查和算的顺序");
+    limits.forEach(n=>n.click());
+    await settle();
+    check(limits.every(n=>n.textContent==="可"),"模拟限仓查询");
+    limits.forEach(n=>n.click());
+    buttons(ff).forEach(n=>n.click());
+    await settle();
+    check(outputs(ff).map(n=>n.textContent).join()==="+0.012,-0.123","左右方向和数值");
+    const sent = calls.filter(m=>m.type==="funding-projection").map(m=>m.exchange+"."+m.symbol).join();
+    check(sent==="binance.BTC,aster.ETH","模拟市场选择");
+    for(const width of [280,314,330,440,520,314]){
+      for(const c of [ff,hl,wide])c.style.width=width+"px";
+      await frame();
+      for(const c of [ff,hl,wide])inspect(c,width);
+    }
+    for(const label of ["溢价指数","Premium Index","实时指数"]){
+      const row=index(ff,label);
+      await settle();
+      check(!el(".funding-radar-projection-fallback",ff)&&buttons(row).length===2&&outputs(row).length===2,"切回指数 "+label);
+      row.firstElementChild.textContent="0.111  |  0.222";
+      await settle();
+      check(all(".funding-radar-projection-index",row).map(n=>n.textContent).join()==="0.111,0.222","数值刷新 "+label);
+      row.remove();
+      await settle();
+      check(buttons(ff).length===2&&outputs(ff).length===2,"隐藏指数 "+label);
+    }
+    check(calls.filter(m=>m.type==="funding-projection").length===2,"重复请求");
+    buttons(ff).forEach(n=>n.click());
+    await settle();
+    check(!outputs(ff).length&&buttons(ff).every(b=>b.textContent==="算"),"停止与隐藏");
+    const added=add("SOL","FF","gate","okx");
+    await settle(); check(buttons(added).length===2,"动态新卡片");
+    el(".ant-tag",added).className="ant-tag ant-tag-green";
+    await settle(); check(buttons(added).length===1&&buttons(added)[0].getAttribute("aria-label").includes("okx SOL 右"),"更新合约类型");
+    added.remove();
+    index(sf,"Premium Index");await settle();
+    check(buttons(sf).length===1 && !el(".funding-radar-projection-fallback",sf),"英文现货卡片");
+    report.textContent="通过 · 8 张卡片 · "+count+" 次宽度检查 · 3 种指数行 · 模拟查询与开停";
+  }
+  window.addEventListener("load",()=>verify().catch(e=>{report.textContent="失败 · "+e.message;throw e}));
+</script>
+<script src="../linking.js"></script><script src="../limits.js"></script><script src="../alerts.js"></script>
+<script src="../risk-inline.js"></script><script src="../projection-inline.js"></script><script src="../content.js"></script>
+</html>

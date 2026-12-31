@@ -235,13 +235,26 @@
       }
       return;
     }
-    if (row && !/^(交易所|仓位数量)\s*[:：]/.test(row.textContent.trim()) && !row.classList.contains("mmr-row")) return;
+    if (row && !/^(?:交易所|Exchange|仓位数量|Position Amount)\s*[:：]/.test(row.textContent.trim()) && !row.classList.contains("mmr-row")) return;
     if (node.matches(".ant-card")) queue(node);
     else {
       const card = node.closest(".ant-card");
       if (card) queue(card);
       else node.querySelectorAll(".ant-card").forEach(queue);
     }
+  }
+
+  function reportTools(message, sender, reply) {
+    if (message?.type !== "funding-radar-ui-status" || stopped ||
+        sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL("popup.html")) return;
+    const count = selector => document.querySelectorAll(selector).length;
+    reply({
+      version: chrome.runtime.getManifest().version,
+      cards: count(".ant-card-head .pair-name-link"),
+      links: count("a.funding-radar-link"),
+      limits: count(".funding-radar-limit-button"),
+      estimates: count(".funding-radar-projection-button:not([hidden])")
+    });
   }
 
   function stop() {
@@ -254,6 +267,7 @@
     results.clear();
     manualLimits.clear(); limitFlights.clear();
     document.removeEventListener("visibilitychange", visibilityChanged);
+    chrome.runtime?.onMessage?.removeListener(reportTools);
     observer?.disconnect();
     if (storageListener) chrome.storage.onChanged.removeListener(storageListener);
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -308,6 +322,7 @@
       }
     };
     chrome.storage.onChanged.addListener(storageListener);
+    chrome.runtime?.onMessage?.addListener(reportTools);
   }).catch(error => {
     console.error("Funding Radar Links failed to start", error);
     stop();

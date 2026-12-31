@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   function isIndexRow(row) {
-    return /^\s*(?:溢价指数|实时指数)\s*[:：]/.test(row.textContent);
+    return /^\s*(?:溢价指数|实时指数|Premium Index)\s*[:：]/.test(row.textContent);
   }
   const percent = n => Number.isFinite(n) ? `${n > 0 ? "+" : ""}${(n * 100).toFixed(4)}%` : "—";
   const estimate = r => r.kind === "official" ? `官 ${percent(r.predicted)}` : r.rangeOnly ? `${percent(r.lower)}～${percent(r.upper)}` : `≈${percent(r.predicted)}`;
@@ -140,15 +140,15 @@
       return leg;
     }
     function withoutIndex(card, state) {
-      // The dashboard may hide the entire index row. Only attach Lighter's
-      // control to its tag in that case. Do not invent an index or another row.
+      // Keep the same market and polling state when the user hides the index.
+      // Limit controls retain the first slot, immediately next to the tag.
       const keep = new Set();
       if (state) {
         const d = state.d;
         state.source = state.view = null;
         state.legs = [];
         d.tags?.forEach((tag, i) => {
-          if (d.mode[i] !== "F" || d.exchanges[i] !== "lighter") return;
+          if (d.mode[i] !== "F" || !d.exchanges[i]) return;
           const next = tag.nextElementSibling;
           const anchor = next?.classList.contains("funding-radar-limit-button") ? next : tag;
           let view = anchor.nextElementSibling;

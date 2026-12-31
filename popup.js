@@ -15,6 +15,26 @@ function setStatus(message, error = false) {
   status.classList.toggle("error", error);
 }
 
+// Ask only the active, already configured dashboard. No extra permissions,
+// background polling, market identifiers or account information.
+async function showTools(origin) {
+  const line = document.querySelector("#tool-status");
+  const version = chrome.runtime.getManifest().version;
+  line.textContent = "v" + version + " · 在看板打开插件可查看按钮数量";
+  if (!origin) return;
+  try {
+    const site = new URL(origin);
+    const [tab] = await chrome.tabs.query({active:true, currentWindow:true, url:site.protocol+"//"+site.hostname+"/*"});
+    if (!Number.isInteger(tab?.id) || !tab.url || new URL(tab.url).origin !== origin) return;
+    line.textContent = "v" + version + " · 请刷新看板后再查看";
+    const info = await chrome.tabs.sendMessage(tab.id, {type:"funding-radar-ui-status"}, {frameId:0});
+    if (info?.version !== version || ![info.cards,info.links,info.limits,info.estimates].every(n=>Number.isInteger(n)&&n>=0)) return;
+    line.textContent = "v" + version + " · 已加载 · " + (info.cards
+      ? "探 " + info.links + "　查 " + info.limits + "　算 " + info.estimates
+      : "当前页面暂无卡片");
+  } catch (_) { /* Tab closed or old content script awaiting refresh. */ }
+}
+
 function parseOrigin(value) {
   const url = new URL(value.trim());
   if (!(["http:", "https:"].includes(url.protocol) && url.hostname)) {
@@ -53,6 +73,7 @@ async function applyToOpenTabs(origin, radarOrigin) {
 
 chrome.storage.local.get(["siteOrigin", "radarOrigin", "hlAutoQuery", "hlReleaseAlert", "hlReleaseCoins", "fundingAutoQuery"]).then(({ siteOrigin, radarOrigin, hlAutoQuery, hlReleaseAlert, hlReleaseCoins, fundingAutoQuery }) => {
   siteInput.value = siteOrigin || "";
+  void showTools(siteOrigin);
   radarInput.value = radarOrigin || "https://47.79.37.237";
   document.querySelector("#hl-release-alert").checked = hlReleaseAlert !== false;
   document.querySelector("#hl-release-coins").value = FundingRadarLimits.parseCoins(hlReleaseCoins).join(", ");

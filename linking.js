@@ -35,7 +35,7 @@
     if (!symbol) return null;
 
     const exchangeRow = Array.from(card.querySelectorAll("p"))
-      .find(row => /^交易所\s*[:：]/.test(row.textContent.trim()));
+      .find(row => /^(?:交易所|Exchange)\s*[:：]/.test(row.textContent.trim()));
     const tags = Array.from(exchangeRow?.querySelectorAll(".ant-tag") || [])
       .filter(tag => legType(tag.classList));
     if (tags.length !== 2) return null;
@@ -97,8 +97,9 @@
     if (partial) {
       // Only supported legs may request a rate. The full link still needs both venues.
       details.mode = [...mode].map((kind, i) => exchanges[i] ? kind : "-").join("");
-      details.tags = tags;
     }
+    // The optional index row can disappear without the two venue tags changing.
+    if (forProjection) details.tags = tags;
     return details;
   }
 
@@ -109,7 +110,7 @@
     const exchange = e.tags[1].textContent.trim().toLowerCase();
     if (!["binance", "bitget"].includes(exchange)) return null;
     if (![...e.exchangeRow.querySelectorAll("span")].some(el => el.textContent.trim() === "全")) return null;
-    const position = [...card.querySelectorAll("p")].find(row => /^仓位数量\s*[:：]/.test(row.textContent.trim()));
+    const position = [...card.querySelectorAll("p")].find(row => /^(?:仓位数量|Position Amount)\s*[:：]/.test(row.textContent.trim()));
     const quantity = position?.textContent.split(/[:：]/).slice(1).join(":").split("/")[1]?.trim().replace(/,/g, "");
     if (!quantity || !Number.isFinite(Number(quantity)) || Number(quantity) <= 0) return null;
     return { nameElement: e.nameElement, symbol: e.symbol, exchange };
