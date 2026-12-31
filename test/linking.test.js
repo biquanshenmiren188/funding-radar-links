@@ -49,6 +49,31 @@ test("1.12.1 account tags between and after the two spot legs do not change SS d
   assert.deepEqual(details.exchanges, ["gate", "bitget"]);
 });
 
+test("1.12.28 keeps both venue anchors for projections even without an index row", () => {
+  for (const venues of [["binance","aster"], ["bybit","gate"], ["bitget","okx"], ["gc-hl","gc-lighter"]]) {
+    const c = card("🟪BTC-ETH", ["gold","gold"], venues);
+    const d = readCard(c, { forProjection: true });
+    assert.deepEqual(d.tags.map(tag => tag.textContent), venues);
+    assert.deepEqual(d.symbols, ["BTC","ETH"]);
+    assert.equal(readCard(c).tags, undefined);
+    assert.equal(d.mode, "FF");
+  }
+});
+
+test("1.12.28 English exchange and position labels skip account badges without guessing a leg", () => {
+  const c = card("🟩BTC", ["gold","green","blue"], ["gate","bitget","全"]);
+  const rows = c.querySelectorAll("p");
+  rows[0].textContent = "Exchange: gate bitget 全";
+  rows[1].textContent = "Position Amount: 3 / 2";
+  c.querySelectorAll = selector => selector === "p" ? rows : [];
+  const d = readCard(c, {forProjection:true});
+  assert.equal(d.mode, "FS");
+  assert.deepEqual(d.tags.map(el => el.textContent), ["gate", "bitget"]);
+  assert.equal(readBorrowCard(c).exchange, "bitget");
+  rows[0].textContent = "Exchange price: gate bitget";
+  assert.equal(readCard(c, {forProjection:true}), null);
+});
+
 test("constructs the requested radar URL", () => {
   const url = makeRadarUrl(readCard(card("Q", ["gold", "gold"])));
   assert.equal(url, "https://47.79.37.237/radar/?tab=FF&mode=FF&q=Q&combo=FF.Q.aster.binance");

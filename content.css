@@ -39,7 +39,7 @@
 /* The dashboard places the two clickable spreads absolutely, immediately
    before the exchange row. Let their natural widths choose the line, without
    moving React nodes, copying prices or measuring on each quote tick. */
-:is(.ant-card-body, .ant-card-body > div):has(> p:first-child[style*="absolute"] > span:first-child + span:last-child):has(> p:first-child + p > .funding-radar-limit-button) {
+:is(.ant-card-body, .ant-card-body > div):has(> p:first-child[style*="absolute"] > span:first-child + span:last-child):has(> p:first-child + p > :is(.funding-radar-limit-button, .funding-radar-projection-fallback)) {
   display: flex;
   flex-wrap: wrap;
   column-gap: 6px;

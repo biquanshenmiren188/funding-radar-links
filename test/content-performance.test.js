@@ -22,4 +22,35 @@ test('index mutations coalesce and use the index-only renderer instead of all ca
  row.textContent='溢价指数: -0.0098 | 0.1879';
  observer(Array.from({length:100},()=>({target:node,addedNodes:[]})));frame();
  assert.equal(indexUpdates,2);assert.equal(fullUpdates,0);
+ row.textContent='Premium Index: -0.0098 | 0.1879';
+ observer(Array.from({length:100},()=>({target:node,addedNodes:[]})));frame();
+ assert.equal(indexUpdates,3);assert.equal(fullUpdates,0);
+});
+test('recognize only exact index labels, never similarly named prices or forecasts',()=>{
+ const {isIndexRow}=require('../projection-inline.js');
+ for(const textContent of ['溢价指数: --  |  --','实时指数： 0 | 0',' Premium Index: 0 | 0']) assert.ok(isIndexRow({textContent}));
+ for(const textContent of ['Premium Index Price: 0 | 0','Funding: 0 | 0','预估溢价指数: 0 | 0']) assert.ok(!isIndexRow({textContent}));
+});
+
+test("only our popup can read aggregate tool counts, never card content",async()=>{
+ let listener, storage;
+ const runtime={id:"mock",getURL:path=>"chrome-extension://mock/"+path,getManifest:()=>({version:"1.8.27"}),
+   onMessage:{addListener:f=>listener=f,removeListener:f=>{if(listener===f)listener=undefined}}};
+ const counts={".ant-card-head .pair-name-link":2,"a.funding-radar-link":2,
+   ".funding-radar-limit-button":1,".funding-radar-projection-button:not([hidden])":3};
+ const context={console,location:{origin:"https://local.test"},clearTimeout,
+   document:{hidden:false,body:{},querySelectorAll:s=>Array(counts[s]||0).fill({textContent:"private"}),addEventListener(){},removeEventListener(){}},
+   MutationObserver:class{observe(){}disconnect(){}},
+   FundingRadarLinking:{DEFAULT_RADAR_ORIGIN:"https://radar.test"},
+   FundingRadarLimits:require("../limits.js"),FundingRadarAlerts:{createNotifier:()=>({clear(){}})},
+   FundingRadarInlineRisk:{create:()=>({start(){},stop(){},render(){},visibilityChanged(){}})},
+   chrome:{runtime,storage:{local:{get:async()=>({siteOrigin:"https://local.test"})},onChanged:{addListener:f=>storage=f,removeListener(){}}}}};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../content.js"),"utf8"),context);
+ await new Promise(r=>setImmediate(r));
+ const sender={id:runtime.id,url:runtime.getURL("popup.html")}, msg={type:"funding-radar-ui-status"};
+ const replies=[];
+ for(const source of [{...sender,id:"other"},{...sender,url:"https://local.test/"},sender])listener(msg,source,v=>replies.push({...v}));
+ assert.deepEqual(replies,[{version:"1.8.27",cards:2,links:2,limits:1,estimates:3}]);
+ storage({siteOrigin:{newValue:"https://other.test"}},"local");
+ assert.equal(listener,undefined);
 });
