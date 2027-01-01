@@ -26,16 +26,23 @@
   padding: 1px 4px !important;
   border: 1px solid currentColor !important;
   border-radius: 4px !important;
-  color: #42a5f5 !important;
+  /* Read the card's accent on every theme change. Keep a solid surface
+     so that card highlights and gradients cannot wash out the label. */
+  color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 42%, black) !important;
+  background-color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 7%, white);
   font-size: 13px !important;
   font-weight: 600 !important;
   line-height: 20px !important;
   text-decoration: none !important;
   vertical-align: middle !important;
   white-space: nowrap !important;
-  opacity: .9;
 }
-.funding-radar-link:hover { opacity: 1; text-decoration: underline !important; }
+.funding-radar-link:hover { text-decoration: underline !important; }
+:root[data-theme="dark"] .funding-radar-link:not([data-state="open"], [data-state="restricted"], [aria-busy="true"]) {
+  color: #b6dcff !important;
+  background-color: #102d49;
+}
+.funding-radar-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 /* The dashboard places the two clickable spreads absolutely, immediately
    before the exchange row. Let their natural widths choose the line, without
    moving React nodes, copying prices or measuring on each quote tick. */
@@ -66,11 +73,11 @@
   /* Sibling paragraph margins no longer collapse inside a flex container. */
   & > p:nth-child(n+3)[style*="margin: 4px 0"] { margin-top: 0 !important; }
 }
-.funding-radar-limit-button { background: transparent; cursor: pointer; font-family: inherit; }
+.funding-radar-limit-button { cursor: pointer; font-family: inherit; }
 .funding-radar-limit-button { margin-right: 5px; min-width: 23px; justify-content: center; }
 .funding-radar-limit-button[data-state="open"] { color: #096c38 !important; background: #e7f6eb; }
 .funding-radar-limit-button[data-state="restricted"] { color: #ad2424 !important; background: #fff0ef; }
-.funding-radar-limit-button[aria-busy="true"] { background: #e8f4ff; opacity: .65; }
+.funding-radar-limit-button[aria-busy="true"] { background: #e8f4ff; border-style: dashed !important; }
 .funding-radar-limit-button[aria-pressed="true"][data-state="idle"] { box-shadow: inset 0 -2px currentColor; }
 .funding-radar-limit-button:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
 .funding-radar-borrow-button { background: transparent; cursor: pointer; font-family: inherit; }

@@ -74,6 +74,32 @@ test("1.12.28 English exchange and position labels skip account badges without g
   assert.equal(readCard(c, {forProjection:true}), null);
 });
 
+test("2.1.1 event and duplicate venue rows never select a market while a card refreshes", () => {
+  const c=card("BTC",["gold","gold"],["gc-gate","gc-hl"]);
+  const rows=c.querySelectorAll("p");
+  c.querySelectorAll=s=>s==="p"?rows:[];
+  const first=rows[0];
+  rows.push({...first,textContent:"Exchange: gc-hl gc-gate"});
+  for (const ambiguous of [true,false]) {
+    if(!ambiguous){rows.pop();first.textContent="GateCrossex 空闲额度: 1 | 2";}
+    assert.equal(readCard(c),null);
+    assert.equal(readCard(c,{forProjection:true}),null);
+    assert.equal(readLimitCard(c),null);
+  }
+  first.textContent="交易所：gc-gate gc-hl";
+  assert.deepEqual(readCard(c).exchanges,["gate","hyperliquid"]);
+  assert.equal(readLimitCard(c).legs[0].venue,"hl");
+});
+
+test("a tag showing both market types is never used to infer spot or perpetual", () => {
+  const c=card("BTC",["gold","gold"],["gc-gate","gc-hl"]);
+  const tags=c.querySelectorAll("p")[0].querySelectorAll(".ant-tag");
+  tags[0].classList.contains=n=>["ant-tag-green","ant-tag-gold"].includes(n);
+  assert.equal(readCard(c),null);
+  assert.equal(readCard(c,{forProjection:true}),null);
+  assert.equal(readLimitCard(c),null);
+});
+
 test("constructs the requested radar URL", () => {
   const url = makeRadarUrl(readCard(card("Q", ["gold", "gold"])));
   assert.equal(url, "https://47.79.37.237/radar/?tab=FF&mode=FF&q=Q&combo=FF.Q.aster.binance");
