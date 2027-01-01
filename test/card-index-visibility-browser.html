@@ -15,12 +15,15 @@
   .ant-tag { display:inline-block; border-radius:4px; padding:0 7px; font-size:12px; line-height:20px; border:1px solid #ffd78d; background:#fffbe6; color:#966109; }
   .ant-tag-green { border-color:#b7eb8f; background:#f6ffed; color:#387d26; }
   .ant-tag-blue { border-color:#91caff; background:#e6f4ff; color:#0958d9; }
+  html[data-theme="pink"] .ant-card { --ant-color-primary:#eb2f96; background:#fff2f8; color:#642449; }
+  html[data-theme="dark"] .ant-card { --ant-color-primary:#1668dc; background:#141414; color:#efefef; }
   #report { font-size:16px; font-weight:600; }
 </style>
 <p id="report">正在核对模拟卡片</p>
 <main id="cards"></main>
 <script>
   const calls = [];
+  let releasePending;
   const store = {siteOrigin:location.origin, radarOrigin:"https://radar.example.test", fundingAutoQuery:{startMode:"manual"}};
   window.chrome = {
     storage:{local:{get:async()=>store},onChanged:{addListener(){},removeListener(){}}},
@@ -28,6 +31,7 @@
       calls.push(msg);
       if (msg.type.endsWith("-limit-query")) return {state:"open",reason:"模拟",checkedAt:Date.now()};
       if (msg.type!=="funding-projection") return {ok:false};
+      if (msg.symbol==="SUI") await new Promise(resolve=>{releasePending=resolve});
       return {...msg,ok:true,checkedAt:Date.now(),end:Date.now()+120000,hours:4,kind:"official",
         predicted:msg.symbol==="ETH"?-.00123:.00012,method:"模拟",assumption:"仅供排版测试"};
     }}
@@ -83,6 +87,85 @@
     }
     count++;
   }
+  function contrast(node) {
+    const rgb = color => color.match(/[\d.]+/g).map((n,i)=>color.startsWith("color(srgb ")&&i<3?255*n:Number(n));
+    const lum = color => rgb(color).slice(0,3).reduce((l,n,i)=>{
+      const v=n/255;
+      return l+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    },0);
+    const style=getComputedStyle(node);
+    const fg=lum(style.color);
+    const bg=lum(rgb(style.backgroundColor)[3]===0?getComputedStyle(node.closest(".ant-card")).backgroundColor:style.backgroundColor);
+    return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+  }
+  async function verifyRefresh(){
+    const failures=[];
+    const expect=(value,reason)=>{if(!value)failures.push(reason)};
+    const c=add("SOL","FF","gc-gate","gc-hl");
+    const row=index(c,"溢价指数");
+    const source=row.firstElementChild;
+    await settle();
+    buttons(c)[0].click();
+    el(".funding-radar-limit-button",c).click();
+    await settle();
+    const requests=calls.length;
+    const visible=()=>all(".funding-radar-projection-index",c).map(x=>x.textContent).join();
+    const correct=()=>outputs(c).length===1&&outputs(c)[0].title.includes("GATE SOL");
+    expect(correct()&&el(".funding-radar-limit-button",c).textContent==="可","初始市场");
+    for(const theme of ["pink","dark","light"]){
+      document.documentElement.dataset.theme=theme;
+      source.className="value-"+theme;
+      await settle();
+      expect(getComputedStyle(source).display==="none"&&visible()==="--,-0.124","原指数重复 "+theme);
+      expect(all("a,button:not([hidden]),.funding-radar-projection-result:not([hidden])",c).every(n=>contrast(n)>=4.5),"文字对比度 "+theme);
+      expect(all("a",c).length===1&&buttons(c).length===2&&correct()&&calls.length===requests,"主题切换重复查询 "+theme);
+    }
+    row.innerHTML='<span>溢价指数：</span><span><b>+0.004%</b> ｜ <b>-0.011%</b></span>';
+    await settle();
+    expect(visible()==="+0.004%,-0.011%"&&buttons(row).length===2&&correct(),"分层标签与全角分隔符");
+    row.children[1].textContent="-- | -- | --";
+    await settle();
+    expect(!el(".funding-radar-index-source",row)&&buttons(el(".venues",c)).length===2&&correct(),"无法确认指数时保留原文");
+    row.innerHTML="Premium Index: <span>0.020 | -0.010</span>";
+    await settle();
+    const second=document.createElement("span");
+    second.textContent="1 | 2";row.append(second);await settle();
+    expect(!el(".funding-radar-index-source",row)&&buttons(el(".venues",c)).length===2,"同时存在两组指数");
+    second.remove();await settle();
+    expect(buttons(row).length===2&&correct(),"移除重复指数后恢复");
+    const tags=all(".venues .ant-tag",c);
+    tags[1].textContent="gc-lighter";
+    await settle();
+    expect(correct()&&outputs(c)[0].parentElement===buttons(c)[0].parentElement,"更换对手方丢失未变腿");
+    expect(el(".funding-radar-limit-button",c).textContent==="查"&&el("a",c).title.includes("gate / lighter"),"旧限仓结果串到新市场");
+    tags[0].textContent="gc-lighter";tags[1].textContent="gc-gate";
+    await settle();
+    expect(correct()&&outputs(c)[0].parentElement===buttons(c)[1].parentElement&&calls.length===requests,"调换方向后估算错位");
+    el(".pair-name-link",c).textContent="SUI";
+    await settle();
+    expect(!outputs(c).length&&el("a",c).title.includes("SUI")&&el(".pair-name-link",c).title==="SUI","复用卡片仍有旧币名或结果");
+    const venues=el(".venues",c);
+    venues.firstChild.textContent="GateCrossex 空闲额度: ";
+    await settle();
+    expect(!el(".funding-radar-link,.funding-radar-projection,.funding-radar-index-source",c),"非交易行残留按钮");
+    venues.firstChild.textContent="交易所: ";
+    await settle();
+    expect(all("a",c).length===1&&buttons(c).length===2,"切回交易行未恢复");
+    const title=el(".pair-name-link",c);
+    title.title="看板自己的提示";
+    buttons(c)[1].click();await settle();
+    const req=calls.find(m=>m.type==="funding-projection"&&m.symbol==="SUI");
+    expect(req?.exchange==="gate"&&!!releasePending,"启动待返回请求");
+    tags[0].textContent="gc-gate";tags[1].textContent="gc-hl";await settle();
+    expect(!calls.some(m=>m.type==="funding-projection-cancel"&&m.requestId===req?.requestId),"错误取消换边中的同一请求");
+    releasePending?.();await settle();
+    expect(outputs(c).length===1&&outputs(c)[0].parentElement===buttons(c)[0].parentElement&&
+      outputs(c)[0].title.includes("GATE SUI"),"迟到结果没有跟随当前方向");
+    buttons(c)[0].click();await settle();
+    expect(title.title==="看板自己的提示"&&!outputs(c).length,"保留看板提示和手动停止");
+    c.remove();
+    check(!failures.length,failures.join("、"));
+  }
   async function verify(){
     await document.fonts.ready;
     await settle();
@@ -129,7 +212,8 @@
     added.remove();
     index(sf,"Premium Index");await settle();
     check(buttons(sf).length===1 && !el(".funding-radar-projection-fallback",sf),"英文现货卡片");
-    report.textContent="通过 · 8 张卡片 · "+count+" 次宽度检查 · 3 种指数行 · 模拟查询与开停";
+    await verifyRefresh();
+    report.textContent="通过 · 8 张基础卡片 · "+count+" 次宽度检查 · 3 种指数行 · 模拟查询与开停 · 3 种主题 · 方向交换和卡片复用";
   }
   window.addEventListener("load",()=>verify().catch(e=>{report.textContent="失败 · "+e.message;throw e}));
 </script>

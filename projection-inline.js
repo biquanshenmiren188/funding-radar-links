@@ -3,6 +3,20 @@
   function isIndexRow(row) {
     return /^\s*(?:溢价指数|实时指数|Premium Index)\s*[:：]/.test(row.textContent);
   }
+  // Only replace a self-contained pair of values. A separate label or
+  // auxiliary badge is part of the dashboard and must remain untouched.
+  const indexValue = /^(?:--?|—|[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)%?)$/;
+  function indexPair(row) {
+    let pair = null;
+    for (const source of row.children) {
+      if (source.tagName !== "SPAN" || source.classList.contains("funding-radar-projection")) continue;
+      const values = source.textContent.split(/[|｜]/).map(v => v.trim());
+      if (values.length !== 2 || !values.every(v => indexValue.test(v))) continue;
+      if (pair) return null;
+      pair = { source, values };
+    }
+    return pair;
+  }
   const percent = n => Number.isFinite(n) ? `${n > 0 ? "+" : ""}${(n * 100).toFixed(4)}%` : "—";
   const estimate = r => r.kind === "official" ? `官 ${percent(r.predicted)}` : r.rangeOnly ? `${percent(r.lower)}～${percent(r.upper)}` : `≈${percent(r.predicted)}`;
   function compactRate(value, exchange) {
@@ -87,10 +101,11 @@
     function text(node, value) { if (node.textContent !== value) node.textContent = value; }
     function attr(node, name, value) { if (node.getAttribute(name) !== value) node.setAttribute(name, value); }
     function property(node, name, value) { if (node[name] !== value) node[name] = value; }
-    function forget(card) {
+    function forget(card, retained = []) {
       const old = views.get(card);
       if (!old) return;
       for (const k of old.keys) {
+        if (retained.includes(k)) continue;
         const group = markets.get(k);
         group?.delete(card);
         if (!group?.size) { markets.delete(k); results.delete(k); cancel(k); }
@@ -101,8 +116,10 @@
       const identity = `${d.symbol}:${d.mode}:${d.exchanges.join(":")}:${d.symbols?.join(":") || ""}`;
       let state = views.get(card);
       if (state?.identity === identity) { state.d = d; return state; }
-      forget(card);
-      state = { d, identity, keys: [...new Set(d.exchanges.map((_, i) => d.mode[i] === "F" ? key(d, i) : null).filter(Boolean))] };
+      const keys = [...new Set(d.exchanges.map((_, i) => d.mode[i] === "F" ? key(d, i) : null).filter(Boolean))];
+      // A venue edit or direction swap must not cancel the unchanged market.
+      forget(card, keys);
+      state = { d, identity, keys };
       views.set(card, state);
       for (const k of state.keys) {
         if (!markets.has(k)) markets.set(k, new Set());
@@ -178,15 +195,19 @@
       const d = details?.mode.includes("F") ? details : null;
       if (!d) forget(card);
       const state = d && remember(card, d);
-      const row = [...card.querySelectorAll("p")].find(isIndexRow);
+      const rows = [...card.querySelectorAll("p")].filter(isIndexRow);
+      const row = rows.length === 1 ? rows[0] : null;
       let view = row?.querySelector(".funding-radar-projection");
-      const source = row && [...row.children].find(el => el.tagName === "SPAN" && !el.classList.contains("funding-radar-projection"));
-      const values = source?.textContent.split("|").map(v => v.trim());
-      if (!d || !row || !source || values?.length !== 2) {
+      const pair = row && indexPair(row);
+      if (!d || !pair) {
         withoutIndex(card, state);
         return;
       }
-      card.querySelectorAll(".funding-radar-projection-fallback").forEach(el => el.remove());
+      const { source, values } = pair;
+      card.querySelectorAll(".funding-radar-projection").forEach(el => { if (el !== view) el.remove(); });
+      card.querySelectorAll(".funding-radar-index-source").forEach(el => {
+        if (el !== source) el.classList.remove("funding-radar-index-source");
+      });
       if (!source.classList.contains("funding-radar-index-source")) source.classList.add("funding-radar-index-source");
       if (!view) {
         view = document.createElement("span"); view.className = "funding-radar-projection";
@@ -194,8 +215,8 @@
           if (i) view.append(document.createTextNode(" | "));
           view.append(makeLeg(card, i));
         }
-        source.insertAdjacentElement("afterend", view);
       }
+      if (source.nextElementSibling !== view) source.insertAdjacentElement("afterend", view);
       const identity = state.identity;
       if (view.dataset.identity !== identity) { delete view.dataset.openLeg; view.dataset.identity = identity; }
       if (state.view !== view) {
@@ -243,10 +264,12 @@
     }
     function updateIndex(card) {
       const state = views.get(card);
-      if (!state?.source?.isConnected || !state.view?.isConnected) { render(card); return; }
-      const values = state.source.textContent.split("|").map(v => v.trim());
-      if (values.length !== 2) { render(card); return; }
-      paint(state, values);
+      if (!state?.source?.isConnected || !state.view?.isConnected ||
+          !state.source.classList.contains("funding-radar-index-source") ||
+          state.source.nextElementSibling !== state.view) { render(card); return; }
+      const pair = indexPair(state.source.parentElement);
+      if (pair?.source !== state.source) { render(card); return; }
+      paint(state, pair.values);
     }
     function renderMarket(k) {
       if (stopped || document.hidden) return;
@@ -314,6 +337,6 @@
         document.querySelectorAll(".funding-radar-index-source").forEach(el => el.classList.remove("funding-radar-index-source")); }
     };
   }
-  root.FundingRadarProjectionInline = { create, createPolling, compactRate, describeLighter, isIndexRow };
+  root.FundingRadarProjectionInline = { create, createPolling, compactRate, describeLighter, isIndexRow, indexPair };
   if (typeof module !== "undefined") module.exports = root.FundingRadarProjectionInline;
 })(globalThis);

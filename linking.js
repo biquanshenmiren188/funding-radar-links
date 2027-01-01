@@ -23,9 +23,9 @@
   }
 
   function legType(classList) {
-    if (classList.contains("ant-tag-green")) return "S";
-    if (classList.contains("ant-tag-gold")) return "F";
-    return null;
+    const spot = classList.contains("ant-tag-green");
+    const future = classList.contains("ant-tag-gold");
+    return spot === future ? null : spot ? "S" : "F";
   }
 
   const legSymbol = /^[\p{L}\p{N}_]{1,60}$/u;
@@ -34,11 +34,15 @@
     const symbol = normalizeSymbol(nameElement?.textContent);
     if (!symbol) return null;
 
-    const exchangeRow = Array.from(card.querySelectorAll("p"))
-      .find(row => /^(?:交易所|Exchange)\s*[:：]/.test(row.textContent.trim()));
-    const tags = Array.from(exchangeRow?.querySelectorAll(".ant-tag") || [])
-      .filter(tag => legType(tag.classList));
-    if (tags.length !== 2) return null;
+    // Old and new venue rows can briefly coexist while a card is refreshed.
+    // Do not mix their markets, or guess a side from conflicting tag colors.
+    const rows = Array.from(card.querySelectorAll("p"))
+      .filter(row => /^\s*(?:交易所|Exchange)\s*[:：]/.test(row.textContent));
+    if (rows.length !== 1) return null;
+    const exchangeRow = rows[0];
+    const tags = Array.from(exchangeRow.querySelectorAll(".ant-tag"))
+      .filter(tag => tag.classList.contains("ant-tag-green") || tag.classList.contains("ant-tag-gold"));
+    if (tags.length !== 2 || tags.some(tag => !legType(tag.classList))) return null;
     // Only purple-square strategies carry two different asset names. A
     // hyphen in an ordinary symbol alone must not split a market in two.
     const spread = nameElement.textContent.trimStart().startsWith("🟪");

@@ -6,6 +6,10 @@
   const linking = globalThis.FundingRadarLinking;
   const pending = new Set();
   const indexPending = new Set();
+  const watchedRows = new WeakMap();
+  const ownTitles = new WeakMap();
+  const isIdentityRow = row => /^\s*(?:交易所|Exchange|仓位数量|Position Amount)\s*[:：]/.test(row.textContent);
+  const isIndexRow = row => globalThis.FundingRadarProjectionInline?.isIndexRow(row);
   const limits = globalThis.FundingRadarLimits;
   const results = new Map();
   const manualLimits = new Map();
@@ -142,7 +146,23 @@
   const projection = globalThis.FundingRadarProjectionInline?.create({ linking, limits, marketChanged: queue });
   function updateBorrow(card) { risk.render(card); }
 
+  function clearHeader(header) {
+    const name = header.querySelector(".pair-name-link");
+    if (name && ownTitles.has(name)) {
+      if (ownTitles.get(name) === name.title) name.removeAttribute("title");
+      ownTitles.delete(name);
+    }
+    header.classList.remove("funding-radar-header");
+  }
+
   function updateCard(card) {
+    // A reused paragraph can lose its label entirely. Remember the old role
+    // so that one final render clears stale controls, even after a text edit.
+    for (const row of card.querySelectorAll("p")) {
+      if (isIdentityRow(row)) watchedRows.set(row, "identity");
+      else if (isIndexRow(row)) watchedRows.set(row, "index");
+      else watchedRows.delete(row);
+    }
     projection?.render(card);
     const details = linking.readCard(card);
     const limitDetails = linking.readLimitCard(card);
@@ -152,7 +172,7 @@
       oldLink?.remove();
       updateLimit(card, null);
       updateBorrow(card, null);
-      card.querySelector(".funding-radar-header")?.classList.remove("funding-radar-header");
+      card.querySelectorAll(".funding-radar-header").forEach(clearHeader);
       return;
     }
 
@@ -185,7 +205,11 @@
     updateLimit(card, limitDetails);
     updateBorrow(card, borrowDetails, link || borrowDetails?.nameElement);
     const nameElement = (details || limitDetails || borrowDetails).nameElement;
-    if (!nameElement.title) nameElement.title = nameElement.textContent.trim();
+    if (!nameElement.title || ownTitles.get(nameElement) === nameElement.title) {
+      const title = nameElement.textContent.trim();
+      if (nameElement.title !== title) nameElement.title = title;
+      ownTitles.set(nameElement, title);
+    } else ownTitles.delete(nameElement);
     if (!nameElement.parentElement.classList.contains("funding-radar-header")) {
       nameElement.parentElement.classList.add("funding-radar-header");
     }
@@ -227,7 +251,8 @@
     // Price/position text changes do not change the destination. Observe only card identity changes.
     if (node.closest(".funding-radar-link, .funding-radar-limit-status, .funding-radar-alert-notice, .funding-radar-risk, .funding-radar-risk-detail, .funding-radar-projection, .funding-radar-projection-detail")) return;
     const row = node.closest("p");
-    if (projection && row && globalThis.FundingRadarProjectionInline.isIndexRow(row)) {
+    if (projection && row && isIndexRow(row) && watchedRows.get(row) !== "identity") {
+      watchedRows.set(row, "index");
       const card = row.closest(".ant-card");
       if (card && !pending.has(card)) {
         indexPending.add(card);
@@ -235,7 +260,7 @@
       }
       return;
     }
-    if (row && !/^(?:交易所|Exchange|仓位数量|Position Amount)\s*[:：]/.test(row.textContent.trim()) && !row.classList.contains("mmr-row")) return;
+    if (row && !watchedRows.has(row) && !isIdentityRow(row) && !row.classList.contains("mmr-row")) return;
     if (node.matches(".ant-card")) queue(node);
     else {
       const card = node.closest(".ant-card");
@@ -274,7 +299,7 @@
     pending.clear();
     indexPending.clear();
     document.querySelectorAll(".funding-radar-link, .funding-radar-limit-status").forEach(link => link.remove());
-    document.querySelectorAll(".funding-radar-header").forEach(header => header.classList.remove("funding-radar-header"));
+    document.querySelectorAll(".funding-radar-header").forEach(clearHeader);
     globalThis.__fundingRadarLinksStarted = false;
   }
 
